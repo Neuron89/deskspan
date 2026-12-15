@@ -2,6 +2,8 @@
 
 Span one wallpaper cleanly across monitors that do not match.
 
+![One image cut for three mismatched monitors, shown at physical scale](docs/screenshots/overview.png)
+
 Windows' own "Span" setting works in pixels. If your monitors differ in size, pixel
 density or position, or simply have bezels between them, objects change size and
 lines break at every seam. DeskSpan fixes that by working in inches instead:
@@ -13,6 +15,23 @@ lines break at every seam. DeskSpan fixes that by working in inches instead:
 A circle that crosses three screens stays a circle; a horizon runs straight across
 the gaps as if the monitors were windows onto one picture behind them.
 
+## How it works
+
+![Monitors tab](docs/screenshots/monitors.png)
+*Monitors are detected with their real resolution and physical size, and laid out in inches.*
+
+![Calibration grid](docs/screenshots/calibration.png)
+*Calibration: a live grid on every screen; nudge monitors until lines and circles meet across the bezels.*
+
+![Wallhaven browser](docs/screenshots/wallhaven.png)
+*Find an image on Wallhaven, already filtered to sizes and shapes that suit your desk.*
+
+![Crop preview](docs/screenshots/crop.png)
+*Crop preview: monitor outlines over the image, with the enlargement each monitor would get.*
+
+![Library](docs/screenshots/library.png)
+*Library: every cut set with a thumbnail, its source link, one-click apply and optional rotation.*
+
 ## What you do
 
 1. **Monitors** - DeskSpan detects every monitor: real pixel resolution and position
@@ -22,12 +41,46 @@ the gaps as if the monitors were windows onto one picture behind them.
    full-screen grid drawn live from the current layout. Nudge monitors until the
    lines and circles meet across the bezels as seen from your seat.
 3. **Save a profile** - so calibration is done once.
-4. **Pick an image** - the preview shows the desk with monitor outlines over the
-   image. Drag to move the picture, wheel or slider to zoom. A monitor turns red if
+4. **Pick an image** - search Wallhaven inside the app (see below) or open your own
+   file. The preview shows the desk with monitor outlines over the image. Drag to move the picture, wheel or slider to zoom. A monitor turns red if
    its piece would be enlarged more than 1.3x (it would look soft).
 5. **Cut and apply** - one file per monitor at native resolution, set per monitor.
 6. **Library** - every cut set is kept with a thumbnail. Double-click to put one on
    the desktop, or turn on rotation to switch all monitors together every N minutes.
+
+## Finding images on Wallhaven
+
+The *Find on Wallhaven* tab searches [wallhaven.cc](https://wallhaven.cc) through its
+public API: a search box, quick theme chips, and sorting by top (with a time range),
+latest, random or relevance. Results load as a thumbnail grid with each image's
+resolution, and more pages load as you scroll.
+
+Results are fitted to your layout automatically. From the active layout DeskSpan
+works out the smallest image that keeps every monitor at or below 1.3x enlargement
+(canvas size in inches times the densest monitor's pixels per inch divided by 1.3)
+and the shape of the canvas, and asks Wallhaven only for images at least that large
+(`atleast=`) in nearby shapes (`ratios=`). If that leaves too little to choose from,
+relax *Size* (up to 2x, or any size) or untick *Match desk shape*; tiles that would
+still be soft on some monitor are marked in orange and say on how many.
+
+Click a tile to see it in the crop preview at once; the full-size file downloads
+into DeskSpan's cache in the background, then *Add to library* and *Apply now*
+become available. The set remembers the image's Wallhaven page and resolution, and
+the library shows them so you can credit or revisit the image.
+
+- **Safe-for-work only.** Every request asks for SFW results and anything else in an
+  answer is discarded. There is no setting to change this. Categories (General,
+  Anime, People) are yours to tick; General is the default.
+- **API key (optional).** You can store a Wallhaven API key; it is kept only in
+  `%LOCALAPPDATA%\DeskSpan\settings.json` and sent only to the Wallhaven API.
+- **What is sent.** Your search and filter choices, a generic `DeskSpan/<version>`
+  User-Agent, and the API key if you stored one. Nothing about you or your PC.
+- **Being a good guest.** API calls are kept under Wallhaven's limit of about 45 a
+  minute, a "too many requests" answer is retried with increasing waits, and
+  thumbnails are cached on disk. Offline, you get a plain message instead of results.
+- **Licence.** The images come from Wallhaven and belong to their authors. Wallhaven's
+  terms and each image's own licence apply; DeskSpan only downloads what you pick,
+  for use as your wallpaper.
 
 ## How calibration works
 
@@ -101,7 +154,9 @@ Everything lives under `%LOCALAPPDATA%\DeskSpan\`, never next to the program:
 ```
 profiles\<name>.json     calibrated layouts
 sets\<name>\             one JPEG per monitor, preview.jpg, set.json
-settings.json            last profile, last image folder, rotation interval
+cache\thumbs, cache\full  Wallhaven thumbnails and the last few full-size downloads
+settings.json            last profile, last image folder, rotation interval,
+                         Wallhaven categories and optional API key
 state.json               which set is on the desktop
 last-run.log             result of the last --apply / --rotate
 ```
@@ -133,8 +188,9 @@ deskspan/core/     no UI imports
   cut.py           crop rectangles, upscale check, cutting
   wallpaper.py     IDesktopWallpaper: per-monitor set / get, matched by rectangle
   library.py       cut sets, apply, rotate
+  wallhaven.py     Wallhaven API: layout-fit filter maths, parsing, rate limit, cache
   rotation.py      scheduled task for rotation
-deskspan/ui/       Qt: main window, calibration screens, crop preview
+deskspan/ui/       Qt: main window, calibration screens, Wallhaven browser, crop preview
 tests/             unit tests for the maths
 ```
 
@@ -178,5 +234,9 @@ tests/             unit tests for the maths
   work. If another wallpaper changer is running, the two will take turns.
 - **Cutting** runs on the UI thread; the window is busy for a few seconds with very
   large images. Output is JPEG (quality 95, no chroma subsampling).
+- **Wallhaven** results depend on their service and API staying as they are today.
+  Very dense or very large desks need very large images, so the strict size filter
+  can leave few results; relax it and accept some softness. The fit mark on a tile
+  assumes the whole image is used; zooming in on the crop enlarges it further.
 - Image formats are whatever Pillow opens by default (JPEG, PNG, BMP, WebP, TIFF).
 - Windows only (8 or later for per-monitor wallpaper; developed on Windows 11).

@@ -308,3 +308,182 @@ def test_task_xml():
 def test_fixture_has_no_extra_fields():
     data = json.load(open(REFERENCE, encoding="utf-8"))
     assert set(data) == {"note", "monitors"}
+
+
+# ---------------------------------------------------------------- Wallhaven
+
+from deskspan.core import wallhaven  # noqa: E402
+
+SAMPLE = os.path.join(HERE, "fixtures", "wallhaven_search.json")
+
+
+def test_min_source_size_for_layout(ref):
+    # densest monitor is 139.6127 ppi; at 1.3x it needs 107.39 source px per inch over 50.363 x 28.082 in
+    assert wallhaven.min_source_size(ref, 1.3) == (5409, 3016)
+    assert wallhaven.min_source_size(ref, 2.0) == (3516, 1961)
+    w, h = wallhaven.min_source_size(ref, 1.3)
+    assert wallhaven.worst_upscale(ref, (w, h)) <= 1.3 + 1e-3
+    assert wallhaven.soft_monitors(ref, (w, h)) == []
+    assert wallhaven.worst_upscale(ref, (w - 60, h)) > 1.3
+    assert wallhaven.soft_monitors(ref, (3840, 2160)) == ["right-tall"]
+    # an image of another shape must still be big enough both ways
+    assert wallhaven.soft_monitors(ref, (9000, 2900)) == ["right-tall"]
+    assert wallhaven.min_source_size(L.Layout(), 1.3) == (0, 0)
+
+
+def test_ratio_filter(ref):
+    assert wallhaven.canvas_ratio(ref) == pytest.approx(1.7934, abs=1e-3)
+    ratios = wallhaven.ratio_filter(ref)
+    assert ratios[0] == "16x9" and "16x10" in ratios
+    assert "21x9" not in ratios and "9x16" not in ratios and "1x1" not in ratios
+    wide = L.Layout([L.Monitor("a", 1920, 1080, ppi=92, x_in=0), L.Monitor("b", 1920, 1080, ppi=92, x_in=21.5)])
+    assert wallhaven.ratio_filter(wide)[0] == "32x9"
+    tall = L.Layout([L.Monitor("a", 1080, 1920, ppi=92)])
+    assert wallhaven.ratio_filter(tall)[0] == "9x16"
+
+
+def test_build_params_is_always_sfw(ref):
+    p = wallhaven.build_params(" night city ", "toplist", "1y", 2, {"general": True, "anime": False, "people": True},
+                               wallhaven.min_source_size(ref), wallhaven.ratio_filter(ref))
+    assert p["purity"] == "100"
+    assert p["categories"] == "101"
+    assert p["q"] == "night city" and p["topRange"] == "1y" and p["page"] == "2"
+    assert p["atleast"] == "5409x3016"
+    assert p["ratios"].startswith("16x9")
+    q = wallhaven.build_params("", "random", seed="abc123", categories={})
+    assert q["categories"] == "100" and q["seed"] == "abc123" and q["purity"] == "100"
+    assert "q" not in q and "topRange" not in q and "atleast" not in q and "ratios" not in q
+
+
+def test_parse_sample_response():
+    data = json.load(open(SAMPLE, encoding="utf-8"))
+    page = wallhaven.parse_search(data)
+    assert (page.current, page.last, page.total, page.has_more) == (1, 4, 80, True)
+    assert [w.size for w in page.items] == [(6144, 3456), (8192, 4608), (5120, 2880)]
+    first = page.items[0]
+    assert first.page_url == "https://wallhaven.cc/w/" + first.id
+    assert first.image_url.startswith("https://w.wallhaven.cc/full/")
+    assert first.thumb_url.startswith("https://th.wallhaven.cc/small/")
+    assert first.preview_url.startswith("https://th.wallhaven.cc/orig/")
+    assert first.file_name == "wallhaven-%s.jpg" % first.id
+    assert first.resolution == "6144 x 3456"
+
+
+def test_parse_drops_unsafe_and_broken_entries():
+    data = json.load(open(SAMPLE, encoding="utf-8"))
+    good = data["data"][0]
+    nsfw = dict(good, id="aaaaaa", purity="nsfw")
+    sketchy = dict(good, id="bbbbbb", purity="sketchy")
+    elsewhere = dict(good, id="cccccc", path="https://example.com/full/x.jpg")
+    plain_http = dict(good, id="dddddd", path="http://w.wallhaven.cc/full/x.jpg")
+    bad_id = dict(good, id="../../evil")
+    broken = {"id": "eeeeee", "purity": "sfw"}
+    page = wallhaven.parse_search({"data": [nsfw, sketchy, elsewhere, plain_http, bad_id, broken, good], "meta": {}})
+    assert [w.id for w in page.items] == [good["id"]]
+    with pytest.raises(wallhaven.WallhavenError):
+        wallhaven.parse_search({"error": "nope"})
+
+
+def test_rate_limiter_and_backoff():
+    now = [0.0]
+    rl = wallhaven.RateLimiter(limit=3, window=60.0, clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
+    assert [rl.delay() for _ in range(3)] == [0.0, 0.0, 0.0]
+    assert rl.delay() == pytest.approx(60.0)
+    rl.wait()                                   # sleeps (fake clock) until the window frees up
+    assert now[0] >= 60.0
+    assert wallhaven.backoff_seconds(0) == 2 and wallhaven.backoff_seconds(1) == 4 and wallhaven.backoff_seconds(9) == 30
+    assert wallhaven.backoff_seconds(0, "7") == 7.0
+    assert wallhaven.backoff_seconds(0, "99999") == 2
+
+
+class _Resp:
+    def __init__(self, body):
+        self._body = body
+
+    def read(self, n=-1):
+        out, self._body = (self._body, b"") if n < 0 else (self._body[:n], self._body[n:])
+        return out
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_client_retries_429_then_succeeds_and_sends_generic_headers():
+    import urllib.error
+    body = open(SAMPLE, "rb").read()
+    calls, slept = [], []
+
+    def opener(req, timeout=None):
+        calls.append(req)
+        if len(calls) == 1:
+            raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {"Retry-After": "3"}, None)
+        return _Resp(body)
+
+    c = wallhaven.Client(api_key="k123", opener=opener, sleep=slept.append)
+    page = c.search(wallhaven.build_params("neon"))
+    assert len(page.items) == 3 and len(calls) == 2 and slept == [3.0]
+    req = calls[0]
+    assert req.full_url.startswith("https://wallhaven.cc/api/v1/search?") and "purity=100" in req.full_url
+    assert req.get_header("User-agent").startswith("DeskSpan/")
+    assert req.get_header("X-api-key") == "k123"
+    assert set(k.lower() for k in req.headers) == {"user-agent", "x-api-key"}
+
+
+def test_client_errors_are_readable(tmp_path):
+    import urllib.error
+
+    def offline(req, timeout=None):
+        raise urllib.error.URLError("no network")
+
+    with pytest.raises(wallhaven.OfflineError, match="internet"):
+        wallhaven.Client(opener=offline).search({})
+
+    def always_429(req, timeout=None):
+        raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, None)
+
+    slept = []
+    with pytest.raises(wallhaven.RateLimitError):
+        wallhaven.Client(opener=always_429, sleep=slept.append).search({})
+    assert slept == [2.0, 4.0, 8.0]
+
+    def unauthorised(req, timeout=None):
+        raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, None)
+
+    with pytest.raises(wallhaven.WallhavenError, match="API key"):
+        wallhaven.Client(opener=unauthorised).search({})
+
+
+def test_download_goes_to_cache_and_api_key_stays_off_image_requests(tmp_path):
+    page = wallhaven.parse_search(json.load(open(SAMPLE, encoding="utf-8")))
+    w = page.items[0]
+    w.file_size = 5
+    calls = []
+
+    def opener(req, timeout=None):
+        calls.append(req)
+        return _Resp(b"12345")
+
+    c = wallhaven.Client(api_key="secret", opener=opener)
+    seen = []
+    path = c.download(w, lambda done, total: seen.append((done, total)))
+    assert path == os.path.join(str(tmp_path / "data"), "cache", "full", w.file_name)
+    assert open(path, "rb").read() == b"12345" and seen[-1] == (5, 5)
+    assert calls[0].get_header("X-api-key") is None
+    c.download(w)
+    assert len(calls) == 1                       # second time comes from the cache
+    thumb = c.thumbnail(w, "thumb")
+    assert thumb.endswith("%s-thumb.jpg" % w.id) and os.path.isfile(thumb)
+    with pytest.raises(wallhaven.WallhavenError):
+        c._request("https://example.com/x.jpg")
+
+
+def test_set_records_source(ref):
+    from PIL import Image
+    tiles = {m.key: Image.new("RGB", (m.px_w // 20, m.px_h // 20)) for m in ref.monitors}
+    info = library.create_set("credit", tiles, ref, source="wallhaven-abc123.jpg",
+                              source_url="https://wallhaven.cc/w/abc123", source_size=(6144, 3456))
+    again = library.load_set(info.name)
+    assert again.source_url == "https://wallhaven.cc/w/abc123" and again.source_size == (6144, 3456)

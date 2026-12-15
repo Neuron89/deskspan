@@ -1,8 +1,9 @@
 """Main window: monitors and calibration, image crop and cut, library and rotation."""
 import os
 import sys
+import time
 
-from PySide6.QtCore import QSize, Qt, QUrl
+from PySide6.QtCore import QSize, Qt, QThreadPool, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QHBoxLayout, QHeaderView, QInputDialog,
@@ -11,7 +12,8 @@ from PySide6.QtWidgets import (
 )
 
 from .. import APP_NAME, __version__
-from ..core import cut, detect, layout as L, library, paths, rotation, wallpaper
+from ..core import cut, detect, layout as L, library, paths, rotation, wallhaven, wallpaper
+from .browse import BrowseTab, Task
 from .calibrate import CalibrationSession, LayoutMap
 from .crop_view import CropView
 
@@ -51,13 +53,23 @@ class MainWindow(QMainWindow):
         self.session = None
         self.image = None
         self.image_path = ""
+        self.source = None            # wallhaven.Wallpaper the current image came from, if any
+        self._pick = 0                # counts picks so a slow download cannot replace a newer choice
+        self._pick_tasks = set()
+        self.download_pool = QThreadPool(self)
+        self.download_pool.setMaxThreadCount(2)
         self._filling = False
 
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
         self.tabs.addTab(self._build_monitors_tab(), "1  Monitors and calibration")
-        self.tabs.addTab(self._build_image_tab(), "2  Image")
-        self.tabs.addTab(self._build_library_tab(), "3  Library")
+        self.browse = BrowseTab(lambda: self.layout_, self.settings)
+        self.browse.picked.connect(self.pick_wallhaven)
+        self.tabs.addTab(self.browse, "2  Find on Wallhaven")
+        self.image_tab = self._build_image_tab()
+        self.tabs.addTab(self.image_tab, "3  Crop and cut")
+        self.library_tab = self._build_library_tab()
+        self.tabs.addTab(self.library_tab, "4  Library")
         self.tabs.currentChanged.connect(self._tab_changed)
         self.statusBar().showMessage("Ready")
 
@@ -159,6 +171,7 @@ class MainWindow(QMainWindow):
         self._fill_table()
         self.map.set_layout(self.layout_)
         self.crop_view.set_layout(self.layout_)
+        self.browse.layout_changed()
         name = self.layout_.name
         guessed = [m.label for m in self.layout_.monitors if m.ppi_source == "default"]
         text = ("Profile: <b>%s</b>%s" % (name, " (changed, not saved)" if self.dirty else "")) if name \
@@ -167,9 +180,33 @@ class MainWindow(QMainWindow):
             text += "<br><span style='color:#d9534f'>No size information for: %s. Enter the diagonal.</span>" % ", ".join(guessed)
         self.profile_status.setText(text)
 
+    def _refresh_table_values(self):
+        """Update the numbers in place (same monitors as before): keeps focus and cell widgets."""
+        for row, m in enumerate(self.layout_.monitors):
+            self.table.item(row, 0).setText(m.label)
+            for col, value in ((4, m.diagonal_in), (5, m.ppi)):
+                box = self.table.cellWidget(row, col)
+                box.blockSignals(True)
+                box.setValue(value)
+                box.blockSignals(False)
+            self.table.item(row, 6).setText("%.2f x %.2f" % (m.w_in, m.h_in))
+            src = self.table.item(row, 7)
+            src.setText(SOURCE_TEXT.get(m.ppi_source, m.ppi_source))
+            src.setForeground(QColor("#d9534f") if m.ppi_source == "default" else self.palette().text().color())
+
     def _fill_table(self):
         self._filling = True
         mons = self.layout_.monitors
+        shown = [(self.table.item(r, 0).data(Qt.UserRole), self.table.item(r, 1).text()) if self.table.item(r, 0) else None
+                 for r in range(self.table.rowCount())]
+        if shown and shown == [(m.key, "%d x %d" % (m.px_w, m.px_h)) for m in mons]:
+            for row, m in enumerate(mons):
+                self.table.item(row, 2).setText("%d, %d%s" % (m.rect[0], m.rect[1], "  (main)" if m.primary else ""))
+                self.table.item(row, 3).setText("%d%%" % round(self.scales.get(m.key, 1.0) * 100))
+            self._refresh_table_values()
+            self._filling = False
+            return
+        self.table.setRowCount(0)
         self.table.setRowCount(len(mons))
         for row, m in enumerate(mons):
             item = QTableWidgetItem(m.label)
@@ -316,10 +353,13 @@ class MainWindow(QMainWindow):
         w = QWidget()
         v = QVBoxLayout(w)
         row = QHBoxLayout()
-        b = QPushButton("Open image...")
+        b = QPushButton("Open your own image...")
         b.clicked.connect(self.choose_image)
         row.addWidget(b)
-        self.image_label = QLabel("No image chosen. Bigger is better: the picture has to cover the whole desk.")
+        self.image_label = QLabel("No image chosen. Pick one on the Wallhaven tab or open your own. "
+                                  "Bigger is better: the picture has to cover the whole desk.")
+        self.image_label.setTextFormat(Qt.RichText)
+        self.image_label.setOpenExternalLinks(True)
         row.addWidget(self.image_label, 1)
         v.addLayout(row)
 
@@ -347,10 +387,10 @@ class MainWindow(QMainWindow):
         row.addWidget(QLabel("Set name:"))
         self.set_name = QLineEdit()
         row.addWidget(self.set_name, 1)
-        self.cut_btn = QPushButton("Cut and save to library")
+        self.cut_btn = QPushButton("Add to library")
         self.cut_btn.clicked.connect(lambda: self.cut(apply=False))
         row.addWidget(self.cut_btn)
-        self.cut_apply_btn = QPushButton("Cut, save and apply")
+        self.cut_apply_btn = QPushButton("Apply now")
         self.cut_apply_btn.setStyleSheet("font-weight: bold;")
         self.cut_apply_btn.clicked.connect(lambda: self.cut(apply=True))
         row.addWidget(self.cut_apply_btn)
@@ -363,7 +403,9 @@ class MainWindow(QMainWindow):
         if path:
             self.load_image(path)
 
-    def load_image(self, path):
+    def load_image(self, path, source=None, keep_crop=False):
+        if source is None:
+            self._pick += 1           # a local image replaces any download still on its way
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             image = cut.open_image(path)
@@ -375,19 +417,86 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP_NAME, "Could not open this image:\n%s" % e)
             return False
         QApplication.restoreOverrideCursor()
-        self.image, self.image_path = image, path
-        self.settings["image_dir"] = os.path.dirname(path)
-        paths.save_settings(self.settings)
-        self.image_label.setText("%s   (%d x %d)" % (os.path.basename(path), image.width, image.height))
+        self.image, self.image_path, self.source = image, path, source
+        if source is None:
+            self.settings["image_dir"] = os.path.dirname(path)
+            paths.save_settings(self.settings)
+            self.image_label.setText("%s   (%d x %d)" % (os.path.basename(path), image.width, image.height))
+        else:
+            self.image_label.setText("Wallhaven <a href='%s'>%s</a>   (%d x %d)" % (
+                source.page_url, source.id, image.width, image.height))
         self.set_name.setText(os.path.splitext(os.path.basename(path))[0])
-        self.crop_view.set_image(pixmap, image.size)
-        self.tabs.setCurrentIndex(1)
+        if keep_crop:
+            self.crop_view.replace_image(pixmap, image.size)
+        else:
+            self.crop_view.set_image(pixmap, image.size)
+        self.tabs.setCurrentWidget(self.image_tab)
         return True
+
+    # ---- picking from Wallhaven
+    def _start(self, tag, fn, done, failed, progress=None):
+        task = Task(self._pick, tag, fn)
+        task.setAutoDelete(False)
+        if progress:                      # fn then takes a callback(done, total); throttle it
+            last = [0.0]
+
+            def report(done, total):
+                now = time.monotonic()
+                if now - last[0] > 0.15 or done == total:
+                    last[0] = now
+                    task.signals.progress.emit(task.generation, done, total)
+            task.fn = lambda: fn(report)
+        self._pick_tasks.add(task)
+
+        def wrap(handler):
+            def inner(gen, _tag, payload):
+                self._pick_tasks.discard(task)
+                if gen == self._pick:
+                    handler(payload)
+            return inner
+        task.signals.done.connect(wrap(done))
+        task.signals.failed.connect(wrap(failed))
+        if progress:
+            task.signals.progress.connect(lambda gen, a, b: progress(a, b) if gen == self._pick else None)
+        self.download_pool.start(task)
+        return task
+
+    def pick_wallhaven(self, w):
+        """Show the chosen image in the crop preview at once and fetch the full file behind it."""
+        self._pick += 1
+        self.image, self.image_path, self.source = None, "", w
+        client = self.browse.client
+        self.set_name.setText("wallhaven-%s" % w.id)
+        self.image_label.setText("Wallhaven <a href='%s'>%s</a>   (%s)   getting preview..." % (w.page_url, w.id, w.resolution))
+        self.tabs.setCurrentWidget(self.image_tab)
+        self.crop_view.clear_image()
+
+        def preview_ready(path):
+            if self.image is None:      # the full image has not arrived first
+                pm = QPixmap(path)
+                if not pm.isNull():
+                    self.crop_view.set_image(pm, w.size)
+
+        def progress(done, total):
+            pct = (" %d%%" % (100 * done // total)) if total else " %.1f MB" % (done / 1e6)
+            self.image_label.setText("Wallhaven <a href='%s'>%s</a>   (%s)   downloading full size...%s" % (
+                w.page_url, w.id, w.resolution, pct))
+
+        def failed(message):
+            self.image_label.setText("<span style='color:#d9534f'>%s</span>" % message)
+
+        def downloaded(path):
+            keep = self.crop_view.ready()
+            if not self.load_image(path, source=w, keep_crop=keep):
+                self.image_label.setText("<span style='color:#d9534f'>The downloaded file could not be opened.</span>")
+
+        self._start("preview", lambda: client.thumbnail(w, "preview"), preview_ready, lambda _m: None)
+        self._start("full", lambda report: client.download(w, report), downloaded, failed, progress)
 
     def _crop_changed(self):
         ready = self.crop_view.ready()
-        self.cut_btn.setEnabled(ready)
-        self.cut_apply_btn.setEnabled(ready)
+        self.cut_btn.setEnabled(ready and self.image is not None)      # needs the full-size image
+        self.cut_apply_btn.setEnabled(ready and self.image is not None)
         self._filling = True
         self.zoom_slider.setValue(int(round(self.crop_view.crop.zoom * 100)))
         self._filling = False
@@ -414,7 +523,9 @@ class MainWindow(QMainWindow):
         QApplication.processEvents()
         try:
             tiles = cut.cut_image(self.image, self.layout_, self.crop_view.crop)
-            info = library.create_set(name, tiles, self.layout_, self.crop_view.crop, self.image_path)
+            info = library.create_set(name, tiles, self.layout_, self.crop_view.crop, self.image_path,
+                                      source_url=self.source.page_url if self.source else "",
+                                      source_size=self.image.size)
             report = library.apply_set(info.name) if apply else []
         except Exception as e:
             QApplication.restoreOverrideCursor()
@@ -441,6 +552,11 @@ class MainWindow(QMainWindow):
         self.set_list.itemDoubleClicked.connect(lambda _item: self.apply_selected())
         self.set_list.itemSelectionChanged.connect(self._set_selection_changed)
         v.addWidget(self.set_list, 1)
+        self.set_details = QLabel()
+        self.set_details.setTextFormat(Qt.RichText)
+        self.set_details.setOpenExternalLinks(True)
+        self.set_details.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        v.addWidget(self.set_details)
 
         row = QHBoxLayout()
         self.apply_btn = QPushButton("Apply to desktop")
@@ -478,10 +594,13 @@ class MainWindow(QMainWindow):
         self._set_selection_changed()
         return w
 
-    def _tab_changed(self, index):
-        if index == 2:
+    def _tab_changed(self, _index):
+        current = self.tabs.currentWidget()
+        if current is self.library_tab:
             self.refresh_library()
             self.refresh_rotation()
+        elif current is self.browse:
+            self.browse.first_show()
 
     def refresh_library(self):
         selected = self.selected_set()
@@ -493,8 +612,10 @@ class MainWindow(QMainWindow):
             text = info.name + ("\n(on desktop)" if info.name == current else "")
             item = QListWidgetItem(icon, text)
             item.setData(Qt.UserRole, info.name)
-            item.setToolTip("%s\n%d monitor(s)%s\nDouble-click to apply" % (
-                info.name, len(info.monitors), ("\nfrom " + info.source) if info.source else ""))
+            item.setToolTip("%s\n%d monitor(s)%s%s%s\nDouble-click to apply" % (
+                info.name, len(info.monitors), ("\nfrom " + info.source) if info.source else "",
+                ("\nsource image %d x %d" % tuple(info.source_size)) if info.source_size else "",
+                ("\n" + info.source_url) if info.source_url else ""))
             self.set_list.addItem(item)
             if info.name == selected:
                 self.set_list.setCurrentItem(item)
@@ -505,9 +626,22 @@ class MainWindow(QMainWindow):
         return item.data(Qt.UserRole) if item else ""
 
     def _set_selection_changed(self):
-        has = bool(self.selected_set())
+        name = self.selected_set()
+        has = bool(name)
         self.apply_btn.setEnabled(has)
         self.delete_btn.setEnabled(has)
+        info = library.load_set(name) if has else None
+        if info is None:
+            self.set_details.setText("Select a set to see where its image came from.")
+            return
+        parts = ["<b>%s</b>" % info.name]
+        if info.source_size:
+            parts.append("source image %d x %d" % tuple(info.source_size))
+        if info.source_url:
+            parts.append("from <a href='%s'>%s</a>" % (info.source_url, info.source_url))
+        elif info.source:
+            parts.append("from your file %s" % info.source)
+        self.set_details.setText(" &nbsp;|&nbsp; ".join(parts))
 
     def apply_selected(self):
         name = self.selected_set()
@@ -568,6 +702,10 @@ class MainWindow(QMainWindow):
     def closeEvent(self, e):
         if self.session:
             self.session.cancel()
+        self._pick += 1
+        self.browse.shutdown()
+        self.download_pool.waitForDone(3000)
+        wallhaven.prune_thumbnails()
         super().closeEvent(e)
 
 

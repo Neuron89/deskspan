@@ -37,6 +37,21 @@ class CropView(QWidget):
         self.update()
         self.changed.emit()
 
+    def replace_image(self, pixmap, full_size):
+        """Swap in a better picture of the same image (e.g. after download), keeping the crop."""
+        self.pixmap = pixmap
+        self.image_size = full_size
+        self.crop = self.crop.clamped()
+        self.update()
+        self.changed.emit()
+
+    def clear_image(self):
+        self.pixmap = None
+        self.image_size = None
+        self.crop = cut.Crop()
+        self.update()
+        self.changed.emit()
+
     def set_crop(self, crop):
         self.crop = crop.clamped()
         self.update()

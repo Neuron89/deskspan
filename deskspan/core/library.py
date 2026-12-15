@@ -22,6 +22,8 @@ class SetInfo:
     source: str = ""
     profile: str = ""
     created: str = ""
+    source_url: str = ""          # page the image came from (for credit), when known
+    source_size: tuple = None     # (w, h) of the source image
 
     @property
     def preview(self):
@@ -45,7 +47,7 @@ def _unique_folder(name):
     return candidate
 
 
-def create_set(name, tiles, layout, crop=None, source=""):
+def create_set(name, tiles, layout, crop=None, source="", source_url="", source_size=None):
     """Save cut tiles as a new set and return its SetInfo."""
     folder_name = _unique_folder(name)
     folder = os.path.join(paths.sets_dir(), folder_name)
@@ -54,11 +56,16 @@ def create_set(name, tiles, layout, crop=None, source=""):
     info = SetInfo(
         name=folder_name, folder=folder, source=os.path.basename(source or ""), profile=layout.name,
         created=datetime.datetime.now().isoformat(timespec="seconds"),
+        source_url=source_url or "", source_size=tuple(source_size) if source_size else None,
         monitors=[{"key": m.key, "label": m.label, "file": files[m.key], "rect": list(m.rect),
                    "pixels": [m.px_w, m.px_h]} for m in layout.monitors if m.key in files],
     )
     data = {"name": info.name, "created": info.created, "source": info.source, "profile": info.profile,
             "monitors": info.monitors}
+    if info.source_url:
+        data["source_url"] = info.source_url
+    if info.source_size:
+        data["source_resolution"] = list(info.source_size)
     if crop is not None:
         data["crop"] = {"zoom": crop.zoom, "fx": crop.fx, "fy": crop.fy}
     paths.write_json(os.path.join(folder, SET_FILE), data)
@@ -71,7 +78,9 @@ def load_set(name):
     if not isinstance(data, dict) or not isinstance(data.get("monitors"), list):
         return None
     return SetInfo(name=name, folder=folder, monitors=data["monitors"], source=data.get("source", ""),
-                   profile=data.get("profile", ""), created=data.get("created", ""))
+                   profile=data.get("profile", ""), created=data.get("created", ""),
+                   source_url=str(data.get("source_url") or ""),
+                   source_size=tuple(data["source_resolution"]) if data.get("source_resolution") else None)
 
 
 def list_sets():
