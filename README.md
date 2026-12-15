@@ -35,9 +35,15 @@ isn't code-signed, so SmartScreen may warn you the first time: click **More info
 then **Run anyway**.
 
 **Mac:** unzip and drag **DeskSpan** to Applications. It isn't notarised by Apple, so
-the first time, right-click it and choose **Open**, then **Open** again. (If macOS
-says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/DeskSpan.app`
-in Terminal.)
+macOS blocks it the first time:
+
+1. Open DeskSpan. macOS says it can't check it for malicious software; click **Done**.
+2. Open **System Settings > Privacy & Security**, scroll down to the message about
+   DeskSpan and click **Open Anyway**, then confirm with your password.
+
+You only need to do this once. (On macOS 14 and earlier you can instead right-click
+DeskSpan and choose **Open**.) If macOS says the app is damaged, run
+`xattr -dr com.apple.quarantine /Applications/DeskSpan.app` in Terminal.
 
 DeskSpan runs in the notification area (Windows) or the menu bar (Mac). Closing the
 window keeps it running there, so rotation and the mouse fix keep working. To stop

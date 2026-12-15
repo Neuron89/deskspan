@@ -42,12 +42,20 @@ jobs:
       - name: Detect monitors (smoke test on the runner's display)
         shell: bash
         run: $PY -m deskspan --detect
+      - name: Mac end-to-end checks (wallpaper, login item, mouse helper, app start)
+        if: runner.os == 'macOS'
+        run: $PY tests/mac_integration.py
       - name: Build (Windows)
         if: runner.os == 'Windows'
         run: powershell -ExecutionPolicy Bypass -File .\build.ps1
       - name: Build (macOS)
         if: runner.os == 'macOS'
         run: ./build_mac.sh
+      - name: The packaged Mac app runs
+        if: runner.os == 'macOS'
+        run: |
+          dist/DeskSpan.app/Contents/MacOS/DeskSpan --detect
+          codesign --verify --deep dist/DeskSpan.app && echo "signature ok"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.os }}
