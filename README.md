@@ -1,68 +1,142 @@
 # DeskSpan
 
-Span one wallpaper across monitors that don't match.
+A wallpaper manager and mouse fix for desks with monitors that don't match.
 
 ![One image cut for three mismatched monitors](docs/screenshots/overview.png)
 
-Windows' built-in **Span** wallpaper mode works in pixels. If your monitors are
-different sizes or resolutions, sit at different heights, or just have bezels between
-them, the picture jumps at every seam: things change size and lines don't line up.
+When your monitors differ in size, resolution or pixel density, Windows and macOS both
+get two things wrong, because they work in pixels instead of real distances:
 
-DeskSpan lays your monitors out in real inches, gaps included, and cuts one image so
-each screen shows exactly the part that would be behind it. A horizon stays straight
-across all your screens, and a circle crossing two monitors stays round.
+- **Spanned wallpapers break at every seam.** Things change size from one screen to
+  the next and lines don't line up.
+- **The mouse jumps.** Move the cursor off one screen half way up its edge and it
+  arrives somewhere else on the next.
+
+DeskSpan measures your desk in real inches, bezel gaps included. It then cuts
+wallpapers so each screen shows exactly the part that would be behind it, and moves
+the cursor to the point that is physically across the gap. The same layout fixes both.
+
+It's also a full wallpaper manager: a library with favourites and tags, different
+images per monitor, solid colours and gradients, brightness and blur adjustments,
+automatic rotation with time-of-day schedules, and fresh images from Wallhaven.
 
 ## Download
 
-**[Download DeskSpan.exe](https://github.com/Neuron89/deskspan/releases/latest/download/DeskSpan.exe)**
-(Windows 10/11, about 40 MB)
+| | |
+| --- | --- |
+| **Windows 10/11** | [DeskSpan.exe](https://github.com/Neuron89/deskspan/releases/latest/download/DeskSpan.exe) |
+| **Mac with Apple silicon** (M1 and later) | [DeskSpan-macOS-apple-silicon.zip](https://github.com/Neuron89/deskspan/releases/latest/download/DeskSpan-macOS-apple-silicon.zip) |
+| **Mac with Intel** | [DeskSpan-macOS-intel.zip](https://github.com/Neuron89/deskspan/releases/latest/download/DeskSpan-macOS-intel.zip) |
 
-It's a single portable file with no installer and no admin rights needed. Put it
-somewhere permanent (for example `%LOCALAPPDATA%\Programs\DeskSpan\`) and run it.
-The exe isn't code-signed, so Windows SmartScreen may warn you the first time:
-click **More info**, then **Run anyway**.
+**Windows:** a single portable file with no installer and no admin rights. Put it
+somewhere permanent (for example `%LOCALAPPDATA%\Programs\DeskSpan\`) and run it. It
+isn't code-signed, so SmartScreen may warn you the first time: click **More info**,
+then **Run anyway**.
+
+**Mac:** unzip and drag **DeskSpan** to Applications. It isn't notarised by Apple, so
+the first time, right-click it and choose **Open**, then **Open** again. (If macOS
+says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/DeskSpan.app`
+in Terminal.)
+
+DeskSpan runs in the notification area (Windows) or the menu bar (Mac). Closing the
+window keeps it running there, so rotation and the mouse fix keep working. To stop
+it, right-click the icon and choose **Quit**.
 
 ## Quick start
 
-### 1. Check your monitors
+### 1. Measure your desk once
 
 ![Monitors tab](docs/screenshots/monitors.png)
 
-DeskSpan detects each monitor's resolution, position and physical size. If a size
-looks wrong, type in the correct diagonal.
+On the **Monitors** tab, DeskSpan shows each monitor's resolution and physical size.
+If a size looks wrong, type in the correct diagonal.
 
-### 2. Calibrate
+Then click **Calibrate on screens**. Each monitor shows a full-screen grid. Move the
+monitors (see the keys below) until the lines and circles meet across the bezels as
+you see them from your chair. Press **Enter**, then **Save as...** to keep it as a
+profile.
 
 ![Calibration grid](docs/screenshots/calibration.png)
 
-Click **Calibrate on screens**. Each monitor shows a full-screen grid. Move the
-monitors (see the keys below) until the lines and circles meet across the bezels as
-you see them from your chair. Press **Enter** when you're done, then **Save as...**
-to keep it as a profile. You only need to do this once.
+### 2. Make wallpapers
 
-### 3. Pick an image
+On the **Create** tab, choose what to make:
 
-![Wallhaven browser](docs/screenshots/wallhaven.png)
+- **Span one image across all monitors.** Drag the picture to position it and use the
+  mouse wheel to zoom. A monitor outline turns red if its section would be stretched
+  enough to look soft.
+- **A different image on each monitor.** Pick an image per screen and choose how it
+  fits: fill, fit (with a border colour), stretch or centre.
+- **The same image on each monitor**, fitted to each screen's shape.
+- **Solid colour or gradient.** Gradients run across the whole physical desk, so they
+  continue smoothly from one screen to the next.
 
-Search [Wallhaven](https://wallhaven.cc) from the **Find on Wallhaven** tab, or open
-an image of your own. Search results are filtered to images big enough and the right
-shape for your desk.
-
-### 4. Crop and apply
+Any of them can be adjusted for brightness, saturation, blur and black and white, so
+you can make a busy picture calm enough to work on. Give it a name and tags, then
+click **Apply now** or **Add to library**.
 
 ![Crop preview](docs/screenshots/crop.png)
 
-Drag the image to position it and use the mouse wheel or slider to zoom. A monitor
-outline turns red if its section would be stretched more than 1.3x and look soft.
-Click **Apply now** to set it as your wallpaper, or **Add to library** to save it
-for later.
+### 3. Find images on Wallhaven
 
-### 5. Library and rotation
+![Wallhaven browser](docs/screenshots/wallhaven.png)
+
+The **Find on Wallhaven** tab searches [wallhaven.cc](https://wallhaven.cc). Results
+are filtered to images big enough and the right shape for your desk. Click one to
+use it for whatever you're making on the Create tab. In per-monitor mode it goes to
+the selected monitor.
+
+### 4. Organise the library
 
 ![Library](docs/screenshots/library.png)
 
-Every wallpaper you cut is saved in the library. Double-click one to put it back on
-the desktop, or turn on **Rotation** to switch to a new one every N minutes.
+Everything you make is saved in the **Library**:
+
+- **Search** by name, tag or source, filter by favourites or tag, and sort by name,
+  newest, or recently used.
+- **Double-click** a wallpaper to put it on the desktop. **Previous** goes back.
+- **Favourite**, **tag**, **rename** or **delete** several wallpapers at once (select
+  with Ctrl or Shift).
+- **Edit** opens a wallpaper on the Create tab with the choices it was made with, so
+  you can re-crop or re-adjust it.
+- **Import folder** turns every image in a folder into a wallpaper in one go.
+
+Right-click a wallpaper for more, including opening its Wallhaven page.
+
+### 5. Rotate automatically
+
+On the **Rotation** tab:
+
+- Change the wallpaper every few minutes, hours or days.
+- Choose from all wallpapers, favourites, a tag, or **New from Wallhaven**.
+- Shuffle (every wallpaper once before any repeats) or go in order.
+- **Time of day:** use different tags at different times, for example `day` from
+  07:00 and `night` from 19:30.
+- **New from Wallhaven** fetches an image you haven't had before for a saved search,
+  cuts it for your desk and adds it to the library. Older automatic ones are cleaned
+  up; favourites are always kept.
+
+Turn on **Start DeskSpan when I sign in** so rotation and the mouse fix are always on.
+
+The tray or menu bar icon has **Next**, **Previous**, **Favourite this wallpaper**,
+**Open image source**, and switches for rotation and the mouse fix.
+
+### 6. Fix the mouse
+
+On the **Mouse** tab, tick **Fix the mouse between monitors**. The cursor then moves
+from screen to screen in a straight line, as if the screens were one surface with
+gaps for the bezels.
+
+- **When nothing is directly across**, for example past the corner of a smaller
+  screen, the cursor can either jump to the nearest point of the next monitor or
+  stop at the edge.
+- **Hold Ctrl** to cross the normal way.
+- Pointer speed is not changed. Pens, tablets, remote desktop and automation tools
+  are left alone.
+- If **LittleBigMouse** is running, quit it first; the two would fight over the cursor.
+- **On a Mac**, the mouse fix needs the Accessibility permission (System Settings >
+  Privacy & Security > Accessibility). The Mac version is new; please
+  [report](https://github.com/Neuron89/deskspan/issues) how it behaves.
 
 ## Calibration keys
 
@@ -93,55 +167,59 @@ moves.
 - **Safe-for-work only.** DeskSpan only requests and shows SFW results, and this
   can't be turned off. You choose the categories (General, Anime, People).
 - **API key (optional).** A Wallhaven API key can be saved in settings. It is stored
-  only on your PC and is sent only to Wallhaven.
+  only on your computer and is sent only to Wallhaven.
 - **Privacy.** DeskSpan sends Wallhaven only your search terms and filters, plus your
-  API key if you saved one. Nothing else about you or your PC is sent.
+  API key if you saved one. Nothing else about you or your computer is sent.
 - **Credit.** Every saved wallpaper keeps a link to its Wallhaven page. The images
   belong to their authors, and Wallhaven's terms apply.
-
-If a search doesn't return much, loosen the **Size** filter or untick **Match desk
-shape**. Results that would look soft on some of your monitors are marked in orange.
 
 ## Command line
 
 ```
-DeskSpan.exe --detect          list detected monitors
-DeskSpan.exe --apply "NAME"    apply a saved wallpaper from the library
-DeskSpan.exe --rotate          switch to the next wallpaper in the library
+DeskSpan --next              switch to the next wallpaper using the rotation settings
+DeskSpan --previous          go back to the previous wallpaper
+DeskSpan --apply "NAME"      apply a wallpaper from the library
+DeskSpan --detect            list detected monitors
+DeskSpan --tray              start in the tray / menu bar without opening the window
 ```
+
+On a Mac the program is `/Applications/DeskSpan.app/Contents/MacOS/DeskSpan`.
 
 ## Where your data is stored
 
-Everything is kept in `%LOCALAPPDATA%\DeskSpan\`:
+| | |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\DeskSpan\` |
+| Mac | `~/Library/Application Support/DeskSpan/` |
 
 ```
-profiles\        saved monitor layouts
-sets\            cut wallpapers (one image per monitor)
-cache\           Wallhaven thumbnails and recent downloads
-settings.json    preferences and optional Wallhaven API key
+profiles/        saved monitor layouts
+sets/            wallpapers (one image per monitor, a preview, and how it was made)
+cache/           Wallhaven thumbnails and recent downloads
+settings.json    preferences, rotation settings, optional Wallhaven API key
 ```
 
-To uninstall, delete `DeskSpan.exe`. To remove your saved data too, delete that
-folder. If you turned rotation on, turn it off first; otherwise delete the
-"DeskSpan rotation" task in Task Scheduler.
+To uninstall, quit DeskSpan from its icon, turn off **Start DeskSpan when I sign in**
+first if you turned it on, and delete the program. To remove your wallpapers and
+settings too, delete the data folder.
 
 ## Limitations
 
 - **Flat desks only.** Angled or curved monitors are treated as flat. You can get
   the seams to line up, but there's no perspective correction.
-- **Portrait monitors** work when they're rotated 90 degrees in Windows display
-  settings.
-- **Changing your display settings** (a resolution or arrangement in Windows) means
-  you need to calibrate again.
-- **Rotation** stops working if you move `DeskSpan.exe` after turning it on. Turn
-  rotation off and on again after moving it. If you run another wallpaper changer
-  at the same time, they'll keep overriding each other.
+- **Portrait monitors** work when they're rotated in the system's display settings.
+- **Changing your display arrangement** (a resolution or position in display
+  settings) means you need to calibrate again. Wallpapers made for the old
+  arrangement are kept but skipped by rotation.
+- **macOS Spaces:** macOS sets wallpapers for the current Space only.
 - **Large images** can freeze the window for a few seconds while they're cut.
 - **Mirrored displays** count as one monitor.
 
 ## Building from source
 
-Needs Python 3.10 or newer on Windows.
+Needs Python 3.10 or newer.
+
+**Windows**
 
 ```powershell
 python -m venv .venv
@@ -151,12 +229,26 @@ python -m venv .venv
 powershell -ExecutionPolicy Bypass -File .\build.ps1          # build dist\DeskSpan.exe
 ```
 
-Built with Python, PySide6 (Qt 6), Pillow and PyInstaller. Monitor detection and
-wallpaper setting use Windows APIs directly, with no extra native dependencies.
+**Mac**
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python DeskSpan.pyw                                 # run
+.venv/bin/python -m pytest                                    # tests
+./build_mac.sh                                                # build dist/DeskSpan.app and a zip
+```
+
+Every push is tested and built on Windows and both kinds of Mac by GitHub Actions,
+and tagged versions are attached to the release automatically.
+
+Built with Python, PySide6 (Qt 6), Pillow and PyInstaller. On Windows, monitor
+detection, wallpapers and the mouse hook use Windows APIs directly through `ctypes`.
+On a Mac they use CoreGraphics, AppKit and a Quartz event tap through PyObjC.
 
 ```
-deskspan/core/   layout model, monitor detection, cutting, wallpaper, library, Wallhaven client
-deskspan/ui/     Qt interface: monitors, calibration, Wallhaven browser, crop preview, library
+deskspan/core/   layout, detection, cutting and composing, library, rotation, Wallhaven, mouse routing
+deskspan/ui/     Qt interface: library, create, Wallhaven, rotation, monitors and calibration, mouse
 tests/           unit tests
 ```
 

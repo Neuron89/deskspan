@@ -11,6 +11,7 @@ import uuid
 from ctypes import wintypes
 
 IS_WINDOWS = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
 DWPOS_FILL = 4
 _CLSID = "{C2CF3110-460E-4FC1-B9D0-8A1C0C9CC4BD}"
 _IID = "{B92B56A9-8B55-4E14-9A89-0199BBB6F93B}"
@@ -171,6 +172,8 @@ def apply_files(wanted):
     for _, f in wanted:
         if not os.path.isfile(f):
             raise WallpaperError("missing file: %s" % f)
+    if IS_MAC:
+        return _apply_mac(wanted)
     report = []
     with DesktopWallpaper() as dw:
         pairs, unmatched = match_files(dw.live_monitors(), wanted)
@@ -182,6 +185,73 @@ def apply_files(wanted):
         dw.set_position(DWPOS_FILL)
         for rect in unmatched:
             report.append("left alone %dx%d@%d,%d (not in this set)" % (rect[2] - rect[0], rect[3] - rect[1], rect[0], rect[1]))
+    return report
+
+
+def live_rects():
+    """Desktop rectangles of the attached monitors."""
+    if IS_MAC:
+        from . import detect
+        return [detect.mac_display_rect(d) for d in detect.mac_display_ids()]
+    with DesktopWallpaper() as dw:
+        return [r for _p, r in dw.live_monitors()]
+
+
+# ---------------------------------------------------------------- macOS
+
+def _mac_screens():
+    """[(NSScreen, rect in points)] for the attached screens."""
+    from AppKit import NSScreen
+    from . import detect
+    out = []
+    for screen in NSScreen.screens():
+        try:
+            did = int(screen.deviceDescription()["NSScreenNumber"])
+        except Exception:
+            continue
+        out.append((screen, detect.mac_display_rect(did)))
+    return out
+
+
+def _mac_blank():
+    """A tiny image used to make macOS forget a cached wallpaper path."""
+    from . import paths
+    path = os.path.join(paths.data_dir(), "blank.png")
+    if not os.path.isfile(path):
+        from PIL import Image
+        Image.new("RGB", (8, 8), (0, 0, 0)).save(path)
+    return path
+
+
+def _apply_mac(wanted):
+    try:
+        from AppKit import NSURL, NSWorkspace
+    except ImportError:
+        raise WallpaperError("setting wallpapers on macOS needs PyObjC (pyobjc-framework-Cocoa)")
+    ws = NSWorkspace.sharedWorkspace()
+    # the tiles are cut to each screen's exact pixels: scale to fit, never crop, never tile
+    try:
+        from AppKit import NSWorkspaceDesktopImageAllowClippingKey as CLIP, NSWorkspaceDesktopImageScalingKey as SCALE
+    except ImportError:
+        SCALE, CLIP = "NSWorkspaceDesktopImageScalingKey", "NSWorkspaceDesktopImageAllowClippingKey"
+    options = {SCALE: 3, CLIP: True}      # 3 = NSImageScaleProportionallyUpOrDown
+    pairs, unmatched = match_files(_mac_screens(), wanted)
+    if not pairs:
+        raise WallpaperError("no attached monitor matches this set; nothing changed")
+    report = []
+    for screen, rect, f in pairs:
+        path = os.path.abspath(f)
+        url = NSURL.fileURLWithPath_(path)
+        current = ws.desktopImageURLForScreen_(screen)
+        if current is not None and current.path() == path:
+            # same path with new contents (an edited set): macOS would keep showing its cached copy
+            ws.setDesktopImageURL_forScreen_options_error_(NSURL.fileURLWithPath_(_mac_blank()), screen, options, None)
+        ok, err = ws.setDesktopImageURL_forScreen_options_error_(url, screen, options, None)
+        if not ok:
+            raise WallpaperError("macOS refused the wallpaper: %s" % (err.localizedDescription() if err else "unknown"))
+        report.append("set %dx%d@%d,%d -> %s" % (rect[2] - rect[0], rect[3] - rect[1], rect[0], rect[1], f))
+    for rect in unmatched:
+        report.append("left alone %dx%d@%d,%d (not in this set)" % (rect[2] - rect[0], rect[3] - rect[1], rect[0], rect[1]))
     return report
 
 

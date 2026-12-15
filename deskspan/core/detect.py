@@ -13,6 +13,7 @@ from ctypes import wintypes
 from .layout import Layout, Monitor, ppi_from_diagonal, ppi_from_size_mm, seed_from_windows
 
 IS_WINDOWS = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
 
 
 def set_dpi_aware():
@@ -157,9 +158,11 @@ def monitor_from_raw(index, device, rect, primary, path, text, edid):
 
 
 def detect_monitors():
-    """Return a Layout of the monitors Windows is using now, seeded from its arrangement."""
+    """Return a Layout of the monitors in use now, seeded from the system's arrangement."""
+    if IS_MAC:
+        return detect_monitors_mac()
     if not IS_WINDOWS:
-        raise RuntimeError("monitor detection needs Windows")
+        raise RuntimeError("monitor detection needs Windows or macOS")
     raw = _enum_raw()
     raw.sort(key=lambda r: (not r[2], r[1][0], r[1][1]))  # primary first, then left to right
     monitors = []
@@ -183,3 +186,138 @@ def describe(layout):
             m.key, m.label, m.px_w, m.px_h, l, t, " primary" if m.primary else "",
             round(scales.get(m.key, 1.0) * 100), m.ppi, m.ppi_source, m.w_in, m.h_in, m.diagonal_in, m.x_in, m.y_in))
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- macOS
+
+class _CGPoint(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+
+class _CGSize(ctypes.Structure):
+    _fields_ = [("width", ctypes.c_double), ("height", ctypes.c_double)]
+
+
+class _CGRect(ctypes.Structure):
+    _fields_ = [("origin", _CGPoint), ("size", _CGSize)]
+
+
+_cg_lib = None
+
+
+def _cg():
+    """CoreGraphics through ctypes (no extra packages needed for detection)."""
+    global _cg_lib
+    if _cg_lib is None:
+        import ctypes.util
+        path = ctypes.util.find_library("CoreGraphics") or \
+            "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
+        cg = ctypes.cdll.LoadLibrary(path)
+        u32 = ctypes.c_uint32
+        cg.CGGetActiveDisplayList.argtypes = [u32, ctypes.POINTER(u32), ctypes.POINTER(u32)]
+        cg.CGGetActiveDisplayList.restype = ctypes.c_int32
+        cg.CGDisplayBounds.argtypes = [u32]
+        cg.CGDisplayBounds.restype = _CGRect
+        cg.CGDisplayScreenSize.argtypes = [u32]
+        cg.CGDisplayScreenSize.restype = _CGSize
+        cg.CGDisplayIsMain.argtypes = [u32]
+        cg.CGDisplayIsMain.restype = u32
+        cg.CGDisplayMirrorsDisplay.argtypes = [u32]
+        cg.CGDisplayMirrorsDisplay.restype = u32
+        cg.CGDisplayRotation.argtypes = [u32]
+        cg.CGDisplayRotation.restype = ctypes.c_double
+        cg.CGDisplayCopyDisplayMode.argtypes = [u32]
+        cg.CGDisplayCopyDisplayMode.restype = ctypes.c_void_p
+        cg.CGDisplayModeGetPixelWidth.argtypes = [ctypes.c_void_p]
+        cg.CGDisplayModeGetPixelWidth.restype = ctypes.c_size_t
+        cg.CGDisplayModeGetPixelHeight.argtypes = [ctypes.c_void_p]
+        cg.CGDisplayModeGetPixelHeight.restype = ctypes.c_size_t
+        cg.CGDisplayModeRelease.argtypes = [ctypes.c_void_p]
+        cg.CGDisplayModeRelease.restype = None
+        cg.CGDisplayPixelsWide.argtypes = [u32]
+        cg.CGDisplayPixelsWide.restype = ctypes.c_size_t
+        cg.CGDisplayPixelsHigh.argtypes = [u32]
+        cg.CGDisplayPixelsHigh.restype = ctypes.c_size_t
+        _cg_lib = cg
+    return _cg_lib
+
+
+def mac_display_ids():
+    """Active displays, mirrored copies left out."""
+    cg = _cg()
+    ids = (ctypes.c_uint32 * 32)()
+    n = ctypes.c_uint32()
+    if cg.CGGetActiveDisplayList(32, ids, ctypes.byref(n)) != 0:
+        raise RuntimeError("CGGetActiveDisplayList failed")
+    return [ids[i] for i in range(n.value) if not cg.CGDisplayMirrorsDisplay(ids[i])]
+
+
+def mac_display_rect(display_id):
+    """Global desktop rectangle in points, origin top-left of the main display (same as Qt)."""
+    b = _cg().CGDisplayBounds(display_id)
+    l, t = int(round(b.origin.x)), int(round(b.origin.y))
+    return (l, t, l + int(round(b.size.width)), t + int(round(b.size.height)))
+
+
+def _mac_names():
+    """{display id: name} from AppKit when PyObjC is there; {} otherwise."""
+    try:
+        from AppKit import NSScreen
+    except ImportError:
+        return {}
+    names = {}
+    for screen in NSScreen.screens():
+        try:
+            did = int(screen.deviceDescription()["NSScreenNumber"])
+            names[did] = str(screen.localizedName()) if hasattr(screen, "localizedName") else ""
+        except Exception:
+            continue
+    return names
+
+
+def mac_monitor_from_raw(index, display_id, rect, pixels, mm, primary, rotation, name):
+    """Build a Monitor from raw macOS data (separate so it can be unit-tested).
+
+    rect is in points; pixels is the backing store size (Retina = 2x points). CoreGraphics
+    reports the panel size in millimetres as the panel describes itself, so it is turned
+    to match a rotated screen."""
+    px_w, px_h = pixels
+    if mm and mm[0] > 0 and mm[1] > 0:
+        if (px_w > px_h) != (mm[0] > mm[1]):   # rotated (or the panel lists height first)
+            mm = (mm[1], mm[0])
+        ppi, source = ppi_from_size_mm(px_w, px_h, mm[0], mm[1]), "edid"
+    else:
+        mm = None
+        ppi, source = ppi_from_diagonal(px_w, px_h, _guess_diagonal(px_w, px_h)), "default"
+    model = name or ""
+    label = "%d  %s" % (index + 1, model or "Display")
+    return Monitor(key="m%d" % (index + 1), px_w=int(px_w), px_h=int(px_h), ppi=ppi, label=label.strip(),
+                   rect=tuple(rect), device=str(display_id), model=model, primary=primary, ppi_source=source,
+                   edid_mm=mm)
+
+
+def detect_monitors_mac():
+    cg = _cg()
+    names = _mac_names()
+    raw = []
+    for did in mac_display_ids():
+        rect = mac_display_rect(did)
+        mode = cg.CGDisplayCopyDisplayMode(did)
+        if mode:
+            pixels = (cg.CGDisplayModeGetPixelWidth(mode), cg.CGDisplayModeGetPixelHeight(mode))
+            cg.CGDisplayModeRelease(mode)
+        else:
+            pixels = (cg.CGDisplayPixelsWide(did), cg.CGDisplayPixelsHigh(did))
+        size = cg.CGDisplayScreenSize(did)
+        raw.append((did, rect, pixels, (size.width, size.height), bool(cg.CGDisplayIsMain(did)),
+                    cg.CGDisplayRotation(did), names.get(did, "")))
+    raw.sort(key=lambda r: (not r[4], r[1][0], r[1][1]))
+    monitors, scales = [], {}
+    for i, r in enumerate(raw):
+        m = mac_monitor_from_raw(i, *r)
+        monitors.append(m)
+        scales[m.key] = m.px_w / max(1, m.rect[2] - m.rect[0])
+    layout = Layout(monitors=monitors)
+    seed_from_windows(layout)
+    layout.scales = scales   # backing scale (2.0 on Retina), for information only
+    return layout

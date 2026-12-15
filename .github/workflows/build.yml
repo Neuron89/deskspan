@@ -1,0 +1,60 @@
+name: Test and build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: dist/DeskSpan.exe
+          - os: macos-latest          # Apple silicon
+            artifact: dist/DeskSpan-macOS-apple-silicon.zip
+          - os: macos-15-intel        # Intel Macs
+            artifact: dist/DeskSpan-macOS-intel.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        shell: bash
+        run: |
+          python -m venv .venv
+          if [ -x .venv/Scripts/python ]; then PY=.venv/Scripts/python; else PY=.venv/bin/python; fi
+          $PY -m pip install --upgrade pip
+          $PY -m pip install -r requirements-dev.txt
+          echo "PY=$PY" >> "$GITHUB_ENV"
+      - name: Tests
+        shell: bash
+        run: $PY -m pytest -q
+      - name: Detect monitors (smoke test on the runner's display)
+        shell: bash
+        run: $PY -m deskspan --detect
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        run: powershell -ExecutionPolicy Bypass -File .\build.ps1
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: ./build_mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}
+          path: ${{ matrix.artifact }}
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF_NAME}" "${{ matrix.artifact }}" --clobber

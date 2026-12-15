@@ -56,6 +56,16 @@ class Monitor:
         return self.px_h / self.ppi
 
     @property
+    def rect_ppi(self):
+        """Desktop-coordinate units per inch.
+
+        On Windows the desktop rectangle is in real pixels, so this is just ppi. On a Mac
+        the rectangle is in points (a Retina screen has 2 pixels per point), so it is
+        ppi divided by the backing scale."""
+        rw = self.rect[2] - self.rect[0]
+        return self.ppi * rw / self.px_w if rw > 0 and self.px_w > 0 else self.ppi
+
+    @property
     def diagonal_in(self):
         return math.hypot(self.px_w, self.px_h) / self.ppi
 
@@ -198,7 +208,7 @@ def _along(p_pos, p_len, p_lo, p_hi, p_ppi, m_len, m_lo, m_hi, m_ppi, mid):
 
 
 def seed_from_windows(layout, gap_in=DEFAULT_GAP_IN):
-    """Place monitors on the inch canvas from the Windows arrangement (in place).
+    """Place monitors on the inch canvas from the system's display arrangement (in place).
 
     Windows arranges monitors in pixels, so sizes do not agree across densities.
     Start from the primary (or first) monitor and attach each neighbour that
@@ -228,7 +238,7 @@ def seed_from_windows(layout, gap_in=DEFAULT_GAP_IN):
                     if touching and span and (best is None or span[1] - span[0] > best[3][1] - best[3][0]):
                         best = (p, m, side, span)
         if best is None:
-            mean_ppi = sum(p.ppi for p in mons) / len(mons)
+            mean_ppi = sum(p.rect_ppi for p in mons) / len(mons)
             for m in todo:
                 m.x_in = start.x_in + (m.rect[0] - start.rect[0]) / mean_ppi
                 m.y_in = start.y_in + (m.rect[1] - start.rect[1]) / mean_ppi
@@ -236,10 +246,10 @@ def seed_from_windows(layout, gap_in=DEFAULT_GAP_IN):
         p, m, side, span = best
         mid = (span[0] + span[1]) / 2.0
         if side in ("right", "left"):
-            m.y_in = _along(p.y_in, p.h_in, p.rect[1], p.rect[3], p.ppi, m.h_in, m.rect[1], m.rect[3], m.ppi, mid)
+            m.y_in = _along(p.y_in, p.h_in, p.rect[1], p.rect[3], p.rect_ppi, m.h_in, m.rect[1], m.rect[3], m.rect_ppi, mid)
             m.x_in = p.x_in + p.w_in + gap_in if side == "right" else p.x_in - gap_in - m.w_in
         else:
-            m.x_in = _along(p.x_in, p.w_in, p.rect[0], p.rect[2], p.ppi, m.w_in, m.rect[0], m.rect[2], m.ppi, mid)
+            m.x_in = _along(p.x_in, p.w_in, p.rect[0], p.rect[2], p.rect_ppi, m.w_in, m.rect[0], m.rect[2], m.rect_ppi, mid)
             m.y_in = p.y_in + p.h_in + gap_in if side == "below" else p.y_in - gap_in - m.h_in
         placed.append(m)
         todo.remove(m)

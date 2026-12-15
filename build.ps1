@@ -5,7 +5,7 @@ $root = $PSScriptRoot
 $python = Join-Path $root '.venv\Scripts\python.exe'
 if (-not (Test-Path $python)) { throw "No virtualenv found at .venv - create it first (see README)." }
 
-$exclude = 'tkinter', 'numpy', 'pytest', 'PySide6.QtNetwork', 'PySide6.QtQml', 'PySide6.QtQuick', 'PySide6.QtSql',
+$exclude = 'tkinter', 'numpy', 'pytest', 'PySide6.QtQml', 'PySide6.QtQuick', 'PySide6.QtSql',
            'PySide6.QtOpenGL', 'PySide6.QtPdf', 'PySide6.QtSvg', 'PySide6.QtTest', 'PySide6.QtDBus'
 $pyiArgs = @('-m', 'PyInstaller', '--noconfirm', '--clean', '--onefile', '--windowed', '--name', 'DeskSpan',
              '--distpath', (Join-Path $root 'dist'), '--workpath', (Join-Path $root 'build'), '--specpath', (Join-Path $root 'build'))

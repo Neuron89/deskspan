@@ -1,7 +1,8 @@
-"""Where DeskSpan keeps its data: %LOCALAPPDATA%\\DeskSpan, never the install folder."""
+"""Where DeskSpan keeps its data: %LOCALAPPDATA%\\DeskSpan or ~/Library/Application Support/DeskSpan."""
 import json
 import os
 import re
+import sys
 
 from .. import APP_NAME
 
@@ -10,7 +11,10 @@ def data_dir():
     """Root data folder. DESKSPAN_DATA_DIR overrides it (used by tests)."""
     root = os.environ.get("DESKSPAN_DATA_DIR")
     if not root:
-        base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+        if sys.platform == "darwin":
+            base = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
+        else:
+            base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
         root = os.path.join(base, APP_NAME)
     os.makedirs(root, exist_ok=True)
     return root
