@@ -3,7 +3,7 @@ import sys
 
 from PySide6.QtCore import QTime, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QMessageBox, QPushButton, QSpinBox, QTableWidget, QTimeEdit, QVBoxLayout, QWidget,
 )
 
@@ -69,7 +69,8 @@ class RotationTab(QWidget):
         box = QGroupBox("Time of day (optional)")
         sv = QVBoxLayout(box)
         note = QLabel("Use different wallpapers at different times, for example tag sets 'day' and 'night'. "
-                      "From each time, rotation picks from that rule's choice until the next rule.")
+                      "From each time, rotation picks from that rule's choice until the next rule. Times can "
+                      "follow sunrise and sunset where you are.")
         note.setWordWrap(True)
         sv.addWidget(note)
         self.schedule = QTableWidget(0, 2)
@@ -88,8 +89,48 @@ class RotationTab(QWidget):
         b.clicked.connect(self._remove_rule)
         row.addWidget(b)
         row.addStretch(1)
+        self.loc_label = QLabel("Your location (for sunrise and sunset):")
+        row.addWidget(self.loc_label)
+        loc = rot.get("location") or {}
+        self.lat = QDoubleSpinBox()
+        self.lat.setRange(-90, 90)
+        self.lat.setDecimals(2)
+        self.lat.setPrefix("lat ")
+        self.lat.setValue(float(loc.get("lat", 0.0)))
+        self.lon = QDoubleSpinBox()
+        self.lon.setRange(-180, 180)
+        self.lon.setDecimals(2)
+        self.lon.setPrefix("lon ")
+        self.lon.setValue(float(loc.get("lon", 0.0)))
+        self.lon.setToolTip("East is positive, west is negative (New York is about 40.71, -74.01)")
+        self.lat.setToolTip(self.lon.toolTip())
+        row.addWidget(self.lat)
+        row.addWidget(self.lon)
+        self.sun_label = QLabel()
+        row.addWidget(self.sun_label)
         sv.addLayout(row)
         v.addWidget(box)
+
+        # ---- daily feeds
+        daily = rot["daily"]
+        self.daily_box = QGroupBox("Picture of the day")
+        f = QFormLayout(self.daily_box)
+        note = QLabel("Bing and NASA publish one picture a day. DeskSpan fetches it once, makes a wallpaper of it "
+                      "(tag 'daily') and keeps the newest ones. No account needed.")
+        note.setWordWrap(True)
+        f.addRow(note)
+        self.daily_mode = QComboBox()
+        self.daily_mode.addItem("Span it when it is big enough, otherwise one per monitor", "auto")
+        self.daily_mode.addItem("Always span it across the desk", "span")
+        self.daily_mode.addItem("Always show it whole on each monitor", "same")
+        self.daily_mode.setCurrentIndex(max(0, self.daily_mode.findData(daily.get("mode", "auto"))))
+        f.addRow("Use the picture", self.daily_mode)
+        self.daily_keep = QSpinBox()
+        self.daily_keep.setRange(1, 365)
+        self.daily_keep.setValue(int(daily.get("keep", 30)))
+        self.daily_keep.setSuffix(" days")
+        f.addRow("Keep the newest", self.daily_keep)
+        v.addWidget(self.daily_box)
 
         # ---- wallhaven feed
         wh = rot["wallhaven"]
@@ -163,8 +204,9 @@ class RotationTab(QWidget):
             w.toggled.connect(self.save)
         for w in (self.every,):
             w.valueChanged.connect(self.save)
-        for w in (self.wh_keep,):
+        for w in (self.wh_keep, self.daily_keep, self.lat, self.lon):
             w.valueChanged.connect(self.save)
+        self.daily_mode.currentIndexChanged.connect(self.save)
         for w in (self.unit, self.source, self.order, self.wh_sort, self.wh_range, self.wh_limit):
             w.currentIndexChanged.connect(self.save)
         self.wh_query.editingFinished.connect(self.save)
@@ -174,14 +216,15 @@ class RotationTab(QWidget):
 
     # ---- sources
     def _sources(self):
-        return ["all", "favorites", "untagged"] + ["tag:" + t for t in library.all_tags()] + ["wallhaven"]
+        return ["all", "favorites", "untagged"] + ["tag:" + t for t in library.all_tags()] + \
+            ["wallhaven", "bing", "apod"]
 
     def _fill_source_box(self, box, value):
         box.blockSignals(True)
         box.clear()
         sources = self._sources()
         if value and value not in sources:
-            sources.insert(-1, value)          # a tag that no set uses any more: keep showing it
+            sources.insert(-3, value)          # a tag that no set uses any more: keep showing it
         for s in sources:
             box.addItem(library.source_label(s), s)
         box.setCurrentIndex(max(0, box.findData(value or "all")))
@@ -197,10 +240,24 @@ class RotationTab(QWidget):
     def _add_rule(self, at, source):
         r = self.schedule.rowCount()
         self.schedule.insertRow(r)
-        t = QTimeEdit(QTime.fromString(at, "HH:mm"))
+        cell = QWidget()
+        h = QHBoxLayout(cell)
+        h.setContentsMargins(2, 0, 2, 0)
+        kind = QComboBox()
+        kind.addItem("At", "time")
+        kind.addItem("Sunrise", "sunrise")
+        kind.addItem("Sunset", "sunset")
+        t = QTimeEdit(QTime.fromString(at if ":" in str(at) else "07:00", "HH:mm"))
         t.setDisplayFormat("HH:mm")
+        kind.setCurrentIndex(max(0, kind.findData(at if at in manager.SUN_WORDS else "time")))
+        t.setVisible(kind.currentData() == "time")
+        kind.currentIndexChanged.connect(lambda _i: (t.setVisible(kind.currentData() == "time"), self.save()))
         t.timeChanged.connect(self.save)
-        self.schedule.setCellWidget(r, 0, t)
+        h.addWidget(kind)
+        h.addWidget(t)
+        cell.kind, cell.time = kind, t
+        self.schedule.setCellWidget(r, 0, cell)
+        self.schedule.setColumnWidth(0, 220)
         box = QComboBox()
         self._fill_source_box(box, source)
         box.currentIndexChanged.connect(self.save)
@@ -224,12 +281,17 @@ class RotationTab(QWidget):
             return
         rules = []
         for r in range(self.schedule.rowCount()):
-            rules.append({"at": self.schedule.cellWidget(r, 0).time().toString("HH:mm"),
+            cell = self.schedule.cellWidget(r, 0)
+            kind = cell.kind.currentData()
+            rules.append({"at": cell.time.time().toString("HH:mm") if kind == "time" else kind,
                           "source": self.schedule.cellWidget(r, 1).currentData() or "all"})
         rot = {
             "enabled": self.enabled.isChecked(), "minutes": self.minutes(),
             "source": self.source.currentData() or "all", "order": self.order.currentData(),
-            "on_start": self.on_start.isChecked(), "schedule": sorted(rules, key=lambda x: x["at"]),
+            "on_start": self.on_start.isChecked(), "schedule": rules,
+            "location": {"lat": round(self.lat.value(), 4), "lon": round(self.lon.value(), 4)}
+            if any(r["at"] in manager.SUN_WORDS for r in rules) or self.lat.value() or self.lon.value() else None,
+            "daily": {"mode": self.daily_mode.currentData(), "keep": self.daily_keep.value()},
             "wallhaven": {"query": self.wh_query.text().strip(), "sorting": self.wh_sort.currentData(),
                           "top_range": self.wh_range.currentData(),
                           "categories": {c: b.isChecked() for c, b in self.wh_cats.items()},
@@ -247,7 +309,16 @@ class RotationTab(QWidget):
         uses = {self.source.currentData()} | {self.schedule.cellWidget(r, 1).currentData()
                                               for r in range(self.schedule.rowCount())}
         self.wh_box.setVisible("wallhaven" in uses)
+        self.daily_box.setVisible(bool(uses & {"bing", "apod"}))
         self.wh_range.setVisible(self.wh_sort.currentData() == "toplist")
+        sun = any(self.schedule.cellWidget(r, 0).kind.currentData() != "time" for r in range(self.schedule.rowCount()))
+        for w in (self.loc_label, self.lat, self.lon, self.sun_label):
+            w.setVisible(sun)
+        if sun:
+            import datetime
+            rise, sset = manager.sun_times(datetime.date.today(), self.lat.value(), self.lon.value())
+            self.sun_label.setText("today: sunrise %s, sunset %s" % (rise.strftime("%H:%M"), sset.strftime("%H:%M"))
+                                   if rise else "no sunrise or sunset there today")
 
     def _login_toggled(self, on):
         try:

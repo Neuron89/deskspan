@@ -17,8 +17,9 @@ wallpapers so each screen shows exactly the part that would be behind it, and mo
 the cursor to the point that is physically across the gap. The same layout fixes both.
 
 It's also a full wallpaper manager: a library with favourites and tags, different
-images per monitor, solid colours and gradients, brightness and blur adjustments,
-automatic rotation with time-of-day schedules, and fresh images from Wallhaven.
+images per monitor, generated gradients and patterns, a full set of photo adjustments,
+automatic rotation with time-of-day and sunrise/sunset schedules, and fresh images
+from Wallhaven, Bing and NASA.
 
 ## Download
 
@@ -66,14 +67,19 @@ On the **Create** tab, choose what to make:
   mouse wheel to zoom. A monitor outline turns red if its section would be stretched
   enough to look soft.
 - **A different image on each monitor.** Pick an image per screen and choose how it
-  fits: fill, fit (with a border colour), stretch or centre.
+  fits: fill, fit with a border colour, fit with a blurred copy of the picture behind
+  it, stretch, centre or tile.
 - **The same image on each monitor**, fitted to each screen's shape.
-- **Solid colour or gradient.** Gradients run across the whole physical desk, so they
-  continue smoothly from one screen to the next.
+- **Colours and patterns:** a solid colour, a linear gradient at any angle, a radial
+  gradient, aurora (soft colour blobs) or a noise texture, with two or three colours
+  and ready-made presets. **Shuffle** makes a new aurora or noise arrangement.
+  Patterns run across the whole physical desk, so they continue smoothly from one
+  screen to the next.
 
-Any of them can be adjusted for brightness, saturation, blur and black and white, so
-you can make a busy picture calm enough to work on. Give it a name and tags, then
-click **Apply now** or **Add to library**.
+Any of them can be adjusted: brightness, contrast, saturation, warmth, blur, sharpen,
+a colour tint, black and white, mirror, a vignette and film grain. The vignette and
+grain are laid over the whole desk, so they stay seamless across monitors. Give the
+wallpaper a name and tags, then click **Apply now** or **Add to library**.
 
 ![Crop preview](docs/screenshots/crop.png)
 
@@ -108,13 +114,18 @@ Right-click a wallpaper for more, including opening its Wallhaven page.
 On the **Rotation** tab:
 
 - Change the wallpaper every few minutes, hours or days.
-- Choose from all wallpapers, favourites, a tag, or **New from Wallhaven**.
+- Choose from all wallpapers, favourites, a tag, **New from Wallhaven**, **Bing image
+  of the day** or **NASA picture of the day**.
 - Shuffle (every wallpaper once before any repeats) or go in order.
-- **Time of day:** use different tags at different times, for example `day` from
-  07:00 and `night` from 19:30.
+- **Time of day:** use different wallpapers at different times, for example tag
+  `day` from 07:00 and `night` from sunset. Sunrise and sunset are worked out on your
+  computer from the location you enter; nothing is looked up online.
 - **New from Wallhaven** fetches an image you haven't had before for a saved search,
   cuts it for your desk and adds it to the library. Older automatic ones are cleaned
   up; favourites are always kept.
+- **Picture of the day** from Bing or NASA is fetched once a day. It's spanned across
+  the desk when it's big enough, otherwise shown whole on each monitor over a blurred
+  copy of itself. No account is needed.
 
 Turn on **Start DeskSpan when I sign in** so rotation and the mouse fix are always on.
 
@@ -169,7 +180,9 @@ moves.
 - **API key (optional).** A Wallhaven API key can be saved in settings. It is stored
   only on your computer and is sent only to Wallhaven.
 - **Privacy.** DeskSpan sends Wallhaven only your search terms and filters, plus your
-  API key if you saved one. Nothing else about you or your computer is sent.
+  API key if you saved one. Nothing else about you or your computer is sent. The
+  daily pictures come from Bing's and NASA's public addresses, with nothing about
+  you sent at all.
 - **Credit.** Every saved wallpaper keeps a link to its Wallhaven page. The images
   belong to their authors, and Wallhaven's terms apply.
 

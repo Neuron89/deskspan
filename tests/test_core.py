@@ -162,7 +162,7 @@ def test_cut_image_and_library(ref, tmp_path):
     assert {k: t.size for k, t in tiles.items()} == {
         "ultrawide-bottom": (2560, 1080), "top-27": (1920, 1080), "right-tall": (2560, 2880)}
     ref.name = "desk"
-    info = library.create_set("My set: one?", tiles, ref, cut.Crop(), source=r"C:\somewhere\picture.jpg")
+    info = library.create_set("My set: one?", tiles, ref, cut.Crop(), source=os.path.join("somewhere", "picture.jpg"))
     assert info.name == "My set_ one_"
     assert info.source == "picture.jpg"
     assert os.path.isfile(info.preview)

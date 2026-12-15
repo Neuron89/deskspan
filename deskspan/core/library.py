@@ -398,15 +398,19 @@ def source_label(source):
         return "Untagged"
     if source == "wallhaven":
         return "New from Wallhaven"
+    if source == "bing":
+        return "Bing image of the day"
+    if source == "apod":
+        return "NASA picture of the day"
     if source.startswith("tag:"):
         return "Tag: " + source[4:]
     return source
 
 
-def prune_auto(keep):
-    """Delete the oldest automatic (Wallhaven feed) sets beyond `keep`; favourites are never removed."""
+def prune_auto(keep, tag=AUTO_TAG):
+    """Delete the oldest automatic sets (tag 'auto' or 'daily') beyond `keep`; favourites are never removed."""
     current = current_set()
-    auto = sorted((s for s in list_sets() if AUTO_TAG in s.tags and not s.favorite and s.name != current),
+    auto = sorted((s for s in list_sets() if tag in s.tags and not s.favorite and s.name != current),
                   key=lambda s: (s.created, s.name))
     removed = []
     for s in auto[:max(0, len(auto) - max(1, int(keep)))]:

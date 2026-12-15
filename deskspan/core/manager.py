@@ -5,14 +5,17 @@ Rotation settings live in settings.json under "rotation":
 
   enabled    switch wallpapers on a timer while DeskSpan runs (in the tray)
   minutes    how often
-  source     all | favorites | untagged | tag:<name> | wallhaven
+  source     all | favorites | untagged | tag:<name> | wallhaven | bing | apod
   order      sequence | shuffle
   on_start   switch once when DeskSpan starts
-  schedule   [{"at": "07:00", "source": "tag:day"}, {"at": "19:30", "source": "tag:night"}]
-             when present, the rule whose time was passed most recently picks the source
+  schedule   [{"at": "07:00", "source": "tag:day"}, {"at": "sunset", "source": "tag:night"}]
+             when present, the rule whose time was passed most recently picks the source;
+             "sunrise" and "sunset" need settings["location"] = {"lat": .., "lon": ..}
+  daily      {"mode": auto | span | same, "keep"}  how Bing / NASA daily images are used
   wallhaven  {"query", "sorting", "top_range", "categories", "limit", "match_shape", "keep"}
 """
 import datetime
+import math
 import os
 import sys
 
@@ -27,7 +30,10 @@ DEFAULT_ROTATION = {
     "enabled": False, "minutes": 30, "source": "all", "order": "shuffle", "on_start": False, "schedule": [],
     "wallhaven": {"query": "", "sorting": "toplist", "top_range": "1M", "categories": {"general": True},
                   "limit": cut.UPSCALE_WARN, "match_shape": True, "keep": 20},
+    "daily": {"mode": "auto", "keep": 30},
+    "location": None,
 }
+SUN_WORDS = ("sunrise", "sunset")
 
 
 def rotation_settings(settings):
@@ -40,8 +46,12 @@ def rotation_settings(settings):
     wh = dict(DEFAULT_ROTATION["wallhaven"])
     wh.update(saved.get("wallhaven") or {})
     rot["wallhaven"] = wh
+    daily = dict(DEFAULT_ROTATION["daily"])
+    daily.update(saved.get("daily") or {})
+    rot["daily"] = daily
     rot["minutes"] = max(1, int(rot.get("minutes") or 30))
-    rot["schedule"] = [r for r in (rot.get("schedule") or []) if isinstance(r, dict) and parse_hhmm(r.get("at"))]
+    rot["schedule"] = [r for r in (rot.get("schedule") or []) if isinstance(r, dict)
+                       and (parse_hhmm(r.get("at")) or r.get("at") in SUN_WORDS)]
     return rot
 
 
@@ -56,28 +66,77 @@ def parse_hhmm(text):
     return None
 
 
+def sun_times(day, lat, lon):
+    """(sunrise, sunset) as local naive datetimes for a date and place, or (None, None) in polar day/night.
+
+    NOAA's approximate solar equations; good to a minute or two, which is plenty for wallpapers."""
+    n = day.timetuple().tm_yday
+    g = 2 * math.pi / 365 * (n - 1)
+    eqtime = 229.18 * (0.000075 + 0.001868 * math.cos(g) - 0.032077 * math.sin(g)
+                       - 0.014615 * math.cos(2 * g) - 0.040849 * math.sin(2 * g))
+    decl = (0.006918 - 0.399912 * math.cos(g) + 0.070257 * math.sin(g) - 0.006758 * math.cos(2 * g)
+            + 0.000907 * math.sin(2 * g) - 0.002697 * math.cos(3 * g) + 0.00148 * math.sin(3 * g))
+    phi = math.radians(lat)
+    x = math.cos(math.radians(90.833)) / (math.cos(phi) * math.cos(decl)) - math.tan(phi) * math.tan(decl)
+    if not -1.0 <= x <= 1.0:
+        return None, None
+    ha = math.degrees(math.acos(x))
+    midnight = datetime.datetime(day.year, day.month, day.day, tzinfo=datetime.timezone.utc)
+
+    def local(minutes):
+        return (midnight + datetime.timedelta(minutes=minutes)).astimezone().replace(tzinfo=None)
+    return local(720 - 4 * (lon + ha) - eqtime), local(720 - 4 * (lon - ha) - eqtime)
+
+
+def _location(rot):
+    loc = rot.get("location") if isinstance(rot.get("location"), dict) else None
+    try:
+        return (float(loc["lat"]), float(loc["lon"])) if loc else None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def rule_time(at, day, location=None):
+    """When a schedule rule starts on a given date: a datetime, or None if it cannot be worked out."""
+    t = parse_hhmm(at)
+    if t:
+        return datetime.datetime.combine(day, t)
+    if at in SUN_WORDS and location:
+        rise, sset = sun_times(day, *location)
+        return rise if at == "sunrise" else sset
+    return None
+
+
+def _rules_on(rot, day):
+    loc = _location(rot)
+    out = []
+    for r in rot.get("schedule") or []:
+        when = rule_time(r.get("at"), day, loc)
+        if when:
+            out.append((when, r.get("source") or "all"))
+    return sorted(out, key=lambda x: x[0])
+
+
 def active_source(rot, now=None):
     """The source in force now: the schedule rule passed most recently, else the plain source."""
-    rules = sorted(((parse_hhmm(r.get("at")), r.get("source") or "all") for r in rot.get("schedule") or []
-                    if parse_hhmm(r.get("at"))), key=lambda x: x[0])
+    now = now or datetime.datetime.now()
+    rules = _rules_on(rot, now.date())
     if not rules:
         return rot.get("source") or "all"
-    t = (now or datetime.datetime.now()).time()
-    passed = [src for at, src in rules if at <= t]
-    return passed[-1] if passed else rules[-1][1]     # before the first rule: yesterday's last one
+    passed = [src for when, src in rules if when <= now]
+    if passed:
+        return passed[-1]
+    earlier = _rules_on(rot, now.date() - datetime.timedelta(days=1))   # before the first rule: yesterday's last
+    return earlier[-1][1] if earlier else rules[-1][1]
 
 
 def next_rule_time(rot, now=None):
     """datetime of the next schedule change, or None without a schedule."""
     now = now or datetime.datetime.now()
-    times = sorted(parse_hhmm(r.get("at")) for r in rot.get("schedule") or [] if parse_hhmm(r.get("at")))
-    for t in times:
-        when = now.replace(hour=t.hour, minute=t.minute, second=0, microsecond=0)
-        if when > now:
-            return when
-    if times:
-        t = times[0]
-        return (now + datetime.timedelta(days=1)).replace(hour=t.hour, minute=t.minute, second=0, microsecond=0)
+    for day in (now.date(), now.date() + datetime.timedelta(days=1)):
+        for when, _src in _rules_on(rot, day):
+            if when > now:
+                return when.replace(second=0, microsecond=0)
     return None
 
 
@@ -121,6 +180,13 @@ def next_wallpaper(settings, layout=None, client=None, now=None, source=None):
         info = fetch_from_wallhaven(layout, rot["wallhaven"], settings, client)
         report = library.apply_set(info.name)
         library.prune_auto(rot["wallhaven"].get("keep", 20))
+        return info.name, report
+    if source in ("bing", "apod"):
+        if layout is None:
+            layout, _ = current_layout(settings)
+        info = fetch_daily(source, layout, rot["daily"], settings)
+        report = library.apply_set(info.name)
+        library.prune_auto(rot["daily"].get("keep", 30), tag=DAILY_TAG)
         return info.name, report
     return library.rotate(source, rot.get("order", "sequence"), live_rects())
 
@@ -166,6 +232,34 @@ def fetch_from_wallhaven(layout, opts, settings, client=None):
     state["wallhaven_seen"] = (seen + [pick.id])[-500:]
     paths.write_json(paths.state_path(), state)
     return info
+
+
+# ---------------------------------------------------------------- daily feeds (Bing, NASA)
+
+DAILY_TAG = "daily"
+
+
+def fetch_daily(feed, layout, opts, settings):
+    """Today's picture from a daily feed as a library set (made once a day, then reused)."""
+    from . import compose, feeds, wallhaven
+    day = feeds.today(feed, settings.get("nasa_api_key", ""))
+    existing = library.load_set(day.set_name)
+    if existing and existing.complete():
+        return existing
+    path = feeds.download(day)
+    image = cut.open_image(path)
+    mode = opts.get("mode", "auto")
+    if mode == "auto":   # span when the picture is big enough for the whole desk, else one per screen
+        mode = "span" if wallhaven.worst_upscale(layout, image.size) <= 2.0 else "same"
+    if mode == "span":
+        tiles = compose.tiles_span(image, layout, cut.Crop())
+        recipe = {"crop": {"zoom": 1.0, "fx": 0.5, "fy": 0.5}}
+    else:
+        tiles = compose.tiles_same(image, layout, "blurfill")
+        recipe = {"fit": "blurfill", "background": "#000000"}
+    return library.create_set(day.set_name, tiles, layout, source=path, source_url=day.page_url,
+                              source_size=image.size, kind=mode, source_path=path, recipe=recipe,
+                              tags=[DAILY_TAG, feed])
 
 
 # ---------------------------------------------------------------- bulk import

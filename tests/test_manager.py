@@ -234,3 +234,104 @@ def test_import_images(ref, tmp_path):
 def test_launch_command_points_at_launcher():
     cmd = manager.launch_command("--tray")
     assert cmd.endswith("--tray") and "DeskSpan.pyw" in cmd
+
+
+# ---------------------------------------------------------------- more background options
+
+def test_new_fit_modes():
+    img = Image.new("RGB", (400, 200), (250, 10, 10))
+    blur = compose.fit_image(img, (300, 300), "blurfill")
+    assert blur.size == (300, 300)
+    assert blur.getpixel((150, 5)) != (0, 0, 0)            # bars are filled with the blurred picture
+    assert blur.getpixel((150, 150))[0] > 200
+    tiled = compose.fit_image(Image.new("RGB", (64, 64), (1, 2, 3)), (200, 150), "tile")
+    assert tiled.size == (200, 150) and tiled.getpixel((199, 149)) == (1, 2, 3)
+
+
+def test_patterns(ref):
+    for style in ("solid", "linear", "radial", "aurora", "noise"):
+        tiles = compose.tiles_pattern(ref, ["#000000", "#808080", "#ffffff"], style, 30, seed=7, scale=0.05)
+        assert set(tiles) == {m.key for m in ref.monitors}
+    a1 = compose.pattern_canvas(ref, ["#000000", "#ffffff"], "aurora", seed=3)
+    a2 = compose.pattern_canvas(ref, ["#000000", "#ffffff"], "aurora", seed=3)
+    assert a1.tobytes() == a2.tobytes()                      # same seed, same picture
+    lin = compose.pattern_canvas(ref, ["#000000", "#ffffff"], "linear", angle=0)
+    y = lin.height // 2
+    assert lin.getpixel((2, y))[0] < lin.getpixel((lin.width - 3, y))[0]
+    three = compose._ramp(["#ff0000", "#00ff00", "#0000ff"])
+    assert three[0][0] == 255 and three[1][128] >= 250 and three[2][255] == 255
+    assert compose.pattern_from_recipe({"color1": "#111111", "color2": "#222222", "gradient": "horizontal"}) == \
+        (["#111111", "#222222"], "linear", 0, 0)
+
+
+def test_more_adjustments(ref):
+    tile = Image.new("RGB", (60, 40), (120, 120, 120))
+    warm = compose.adjust_tile(tile, compose.Adjust(warmth=1.0), 100).getpixel((5, 5))
+    assert warm[0] > 120 > warm[2]
+    tinted = compose.adjust_tile(tile, compose.Adjust(tint="#0000ff", tint_amount=1.0), 100).getpixel((5, 5))
+    assert tinted[2] > tinted[0]
+    marked = Image.new("RGB", (60, 40))
+    marked.putpixel((0, 0), (255, 255, 255))
+    assert compose.adjust_tile(marked, compose.Adjust(mirror=True), 100).getpixel((59, 0)) == (255, 255, 255)
+    a = compose.Adjust(contrast=1.2, vignette=0.5, grain=0.3, tint="#123456", tint_amount=0.2, sharpen=1.0)
+    assert compose.Adjust.from_dict(a.to_dict()) == a
+    assert compose.Adjust().to_dict() == {}
+    # desk-wide vignette: the middle of the desk stays bright, the desk's corners go dark
+    desk = compose.Place(0, 0, 50, 28, 50, 28)
+    mask = compose._desk_vignette(desk, (100, 56), 1.0)
+    assert mask.getpixel((50, 28)) == 255 and mask.getpixel((0, 0)) < 60
+    # and a monitor's tile is the matching part of it: darker towards the desk's edge than at the desk's middle
+    tiles = compose.tiles_pattern(ref, ["#ffffff"], "solid", adjust=compose.Adjust(vignette=1.0), scale=0.1)
+    assert all(t.getpixel((t.width // 2, t.height // 2))[0] > 0 for t in tiles.values())
+    assert min(min(t.getpixel((0, 0))[0], t.getpixel((t.width - 1, t.height - 1))[0]) for t in tiles.values()) < 200
+
+
+def test_feed_parsers():
+    from deskspan.core import feeds
+    bing = feeds.parse_bing(b'{"images":[{"startdate":"20261215","urlbase":"/th?id=OHR.Snow_EN-US123",'
+                            b'"copyrightlink":"https://www.bing.com/search?q=snow","title":"Snow"}]}')
+    assert bing.image_url == "https://www.bing.com/th?id=OHR.Snow_EN-US123_UHD.jpg"
+    assert bing.set_name == "bing-2026-12-15" and bing.title == "Snow"
+    with pytest.raises(feeds.FeedError):
+        feeds.parse_bing(b'{"images":[{"urlbase":"https://evil.example/x"}]}')
+    apod = feeds.parse_apod(b'{"date":"2026-12-15","media_type":"image","hdurl":"https://apod.nasa.gov/a.jpg","title":"M31"}')
+    assert apod.page_url == "https://apod.nasa.gov/apod/ap261215.html"
+    with pytest.raises(feeds.FeedError):
+        feeds.parse_apod(b'{"date":"2026-12-15","media_type":"video","url":"https://youtube.com/x"}')
+    with pytest.raises(feeds.FeedError):
+        feeds._get("https://example.com/x.jpg", "bing")      # only the feed's own hosts
+
+
+def test_daily_feed_made_once(ref, tmp_path, monkeypatch, applied):
+    from deskspan.core import feeds
+    calls = []
+    day = feeds.Daily("bing", "2026-12-15", "Snow", "https://www.bing.com/x_UHD.jpg", "https://www.bing.com")
+    monkeypatch.setattr(feeds, "today", lambda feed, key="": (calls.append(feed), day)[1])
+    img = tmp_path / "bing.jpg"
+    Image.new("RGB", (1920, 1080), (5, 6, 7)).save(img)
+    monkeypatch.setattr(feeds, "download", lambda d: str(img))
+    settings = {"rotation": {"source": "bing"}}
+    n1, _ = manager.next_wallpaper(settings, layout=ref)
+    n2, _ = manager.next_wallpaper(settings, layout=ref)
+    assert n1 == n2 == "bing-2026-12-15" and len(library.list_sets()) == 1
+    info = library.load_set(n1)
+    assert info.kind == "same" and "daily" in info.tags       # 1920x1080 is too small to span this desk
+
+
+def test_sun_times_and_sun_schedule():
+    # New York, 21 June: sunrise about 05:25 EDT (09:25 UTC), sunset about 20:31 EDT (00:31 UTC)
+    rise, sset = manager.sun_times(datetime.date(2026, 6, 21), 40.71, -74.01)
+    utc = lambda dt: dt.astimezone(datetime.timezone.utc)        # noqa: E731  (naive local -> UTC)
+    assert abs((utc(rise) - datetime.datetime(2026, 6, 21, 9, 25, tzinfo=datetime.timezone.utc)).total_seconds()) < 300
+    assert abs((utc(sset) - datetime.datetime(2026, 6, 22, 0, 31, tzinfo=datetime.timezone.utc)).total_seconds()) < 300
+    assert manager.sun_times(datetime.date(2026, 6, 21), 80.0, 0.0) == (None, None)   # midnight sun
+    rot = manager.rotation_settings({"rotation": {"location": {"lat": 40.71, "lon": -74.01}, "schedule": [
+        {"at": "sunrise", "source": "tag:day"}, {"at": "sunset", "source": "tag:night"}]}})
+    day = datetime.date(2026, 6, 21)
+    r, s_ = manager.sun_times(day, 40.71, -74.01)
+    assert manager.active_source(rot, r + datetime.timedelta(minutes=1)) == "tag:day"
+    assert manager.active_source(rot, s_ + datetime.timedelta(minutes=1)) == "tag:night"
+    assert manager.active_source(rot, r - datetime.timedelta(minutes=1)) == "tag:night"
+    assert manager.next_rule_time(rot, r + datetime.timedelta(minutes=1)) == s_.replace(second=0, microsecond=0)
+    no_loc = manager.rotation_settings({"rotation": {"source": "favorites", "schedule": [{"at": "sunset", "source": "x"}]}})
+    assert manager.active_source(no_loc) == "favorites"       # sun rules without a location are ignored

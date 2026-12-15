@@ -141,7 +141,8 @@ def test_helper_command_from_source():
 
 
 def test_mouse_modules_do_not_import_qt():
-    code = "import sys; import deskspan.core.mouse, deskspan.core.mousehook; print('PySide6' in sys.modules)"
+    helper = "mousehook" if sys.platform == "win32" else "mousehook_mac"
+    code = "import sys; import deskspan.core.mouse, deskspan.core.%s; print('PySide6' in sys.modules)" % helper
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                          cwd=os.path.dirname(HERE))
     assert out.returncode == 0, out.stderr

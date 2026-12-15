@@ -1,8 +1,8 @@
 """Create tab: make a wallpaper set of any kind, adjust it, and save or apply it.
 
 Kinds: span one image across the physical desk, a different image per monitor, the
-same image on each monitor, or a solid colour / gradient. Brightness, saturation,
-blur and greyscale apply to all of them. A set from the library can be opened here
+same image on each monitor, or generated colours and patterns. Adjustments
+(brightness, contrast, colour, blur, vignette, grain, tint, mirror) apply to all of them. A set from the library can be opened here
 again and saved over itself.
 """
 import os
@@ -11,9 +11,9 @@ import time
 from PySide6.QtCore import Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGroupBox, QHBoxLayout,
-    QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QSlider, QStackedWidget, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGridLayout, QGroupBox,
+    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QSlider, QSpinBox, QStackedWidget,
+    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from .. import APP_NAME
@@ -94,6 +94,7 @@ class CreateTab(QWidget):
         row.addWidget(self.apply_btn)
         v.addLayout(row)
         self.set_editing("")
+        self._style_changed()
         self._kind_changed()
 
     # ================================================================ pages
@@ -203,68 +204,151 @@ class CreateTab(QWidget):
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
-        row.addWidget(QLabel("Colour:"))
-        self.color1 = ColorButton("#1e2a3a")
-        self.color1.color_changed.connect(self._schedule_render)
-        row.addWidget(self.color1)
         row.addWidget(QLabel("Style:"))
-        self.gradient = QComboBox()
-        for key, text in compose.GRADIENTS:
-            self.gradient.addItem(text, key)
-        self.gradient.setCurrentIndex(1)
-        self.gradient.currentIndexChanged.connect(self._gradient_changed)
-        row.addWidget(self.gradient)
-        self.color2_label = QLabel("to")
-        row.addWidget(self.color2_label)
-        self.color2 = ColorButton("#5a3a6e")
-        self.color2.color_changed.connect(self._schedule_render)
-        row.addWidget(self.color2)
-        b = QPushButton("Swap")
-        b.clicked.connect(self._swap_colors)
+        self.style = QComboBox()
+        for key, text in compose.STYLES:
+            self.style.addItem(text, key)
+        self.style.setCurrentIndex(1)
+        self.style.currentIndexChanged.connect(self._style_changed)
+        row.addWidget(self.style)
+        row.addSpacing(10)
+        row.addWidget(QLabel("Colours:"))
+        self.colors = [ColorButton(c) for c in ("#0f2027", "#203a43", "#2c5364")]
+        for cb in self.colors:
+            cb.color_changed.connect(self._schedule_render)
+            row.addWidget(cb)
+        self.three = QCheckBox("3 colours")
+        self.three.setChecked(True)
+        self.three.toggled.connect(self._style_changed)
+        row.addWidget(self.three)
+        b = QPushButton("Reverse")
+        b.clicked.connect(self._reverse_colors)
         row.addWidget(b)
         row.addStretch(1)
         v.addLayout(row)
-        note = QLabel("Gradients run across the whole physical desk, so they continue smoothly from one monitor "
-                      "to the next.")
+        row = QHBoxLayout()
+        self.angle_label = QLabel("Angle:")
+        row.addWidget(self.angle_label)
+        self.angle = QSpinBox()
+        self.angle.setRange(0, 359)
+        self.angle.setValue(90)
+        self.angle.setSuffix("\u00b0")
+        self.angle.setWrapping(True)
+        self.angle.setToolTip("0 = left to right, 90 = top to bottom")
+        self.angle.valueChanged.connect(self._schedule_render)
+        row.addWidget(self.angle)
+        self.shuffle_btn = QPushButton("Shuffle")
+        self.shuffle_btn.setToolTip("A new random arrangement")
+        self.shuffle_btn.clicked.connect(self._new_seed)
+        row.addWidget(self.shuffle_btn)
+        self.seed = 1
+        row.addSpacing(16)
+        row.addWidget(QLabel("Presets:"))
+        self.presets = QComboBox()
+        self.presets.addItem("Choose...")
+        for name, cols in compose.PRESETS:
+            self.presets.addItem(name, cols)
+        self.presets.activated.connect(self._preset)
+        row.addWidget(self.presets)
+        row.addStretch(1)
+        v.addLayout(row)
+        note = QLabel("Patterns run across the whole physical desk, so they continue smoothly from one monitor "
+                      "to the next. Add grain or a vignette below for texture.")
         note.setWordWrap(True)
         v.addWidget(note)
         self.color_preview = PreviewLabel()
         v.addWidget(self.color_preview, 1)
         return w
 
+    def _style_changed(self, *_):
+        style = self.style.currentData()
+        self.colors[2].setVisible(self.three.isChecked() and style != "solid")
+        self.colors[1].setVisible(style != "solid")
+        self.three.setVisible(style != "solid")
+        self.angle.setVisible(style == "linear")
+        self.angle_label.setVisible(style == "linear")
+        self.shuffle_btn.setVisible(style in ("aurora", "noise"))
+        self._schedule_render()
+
+    def pattern_colors(self):
+        if self.style.currentData() == "solid":
+            return [self.colors[0].color()]
+        return [c.color() for c in self.colors[:3 if self.three.isChecked() else 2]]
+
+    def _reverse_colors(self):
+        cols = self.pattern_colors()[::-1]
+        for cb, c in zip(self.colors, cols):
+            cb.set_color(c)
+        self._schedule_render()
+
+    def _new_seed(self):
+        import random
+        self.seed = random.randrange(1, 1 << 30)
+        self._schedule_render()
+
+    def _preset(self, index):
+        cols = self.presets.itemData(index)
+        if cols:
+            for cb, c in zip(self.colors, cols):
+                cb.set_color(c)
+            self.three.setChecked(len(cols) > 2)
+            if not self.editing:
+                self.set_name.setText(self.presets.itemText(index).lower())
+        self.presets.setCurrentIndex(0)
+        self._schedule_render()
+
     def _adjust_box(self):
         box = QGroupBox("Adjust")
-        h = QHBoxLayout(box)
-        self.bright = self._slider(h, "Brightness", 20, 150, 100, "%")
-        self.sat = self._slider(h, "Saturation", 0, 200, 100, "%")
-        h.addWidget(QLabel("Blur"))
+        g = QGridLayout(box)
+        g.setHorizontalSpacing(8)
+        self.bright = self._slider(g, 0, 0, "Brightness", 20, 150, 100, "%")
+        self.contrast = self._slider(g, 0, 3, "Contrast", 50, 150, 100, "%")
+        self.sat = self._slider(g, 0, 6, "Saturation", 0, 200, 100, "%")
+        self.warmth = self._slider(g, 0, 9, "Warmth", -100, 100, 0, "")
+        self.vignette = self._slider(g, 1, 0, "Vignette", 0, 100, 0, "%")
+        self.grain = self._slider(g, 1, 3, "Grain", 0, 100, 0, "%")
+        self.sharpen = self._slider(g, 1, 6, "Sharpen", 0, 200, 0, "%")
+        self.tint_amount = self._slider(g, 1, 9, "Tint", 0, 100, 0, "%")
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Blur"))
         self.blur = QDoubleSpinBox()
         self.blur.setRange(0.0, 3.0)
         self.blur.setSingleStep(0.05)
         self.blur.setSuffix(" in")
         self.blur.setToolTip("Blur radius in inches: looks the same on every monitor")
         self.blur.valueChanged.connect(self._adjust_changed)
-        h.addWidget(self.blur)
+        row.addWidget(self.blur)
+        row.addSpacing(10)
+        row.addWidget(QLabel("Tint colour"))
+        self.tint = ColorButton("#ff8a3d")
+        self.tint.color_changed.connect(self._adjust_changed)
+        row.addWidget(self.tint)
+        row.addSpacing(10)
         self.gray = QCheckBox("Black and white")
         self.gray.toggled.connect(self._adjust_changed)
-        h.addWidget(self.gray)
-        b = QPushButton("Reset")
+        row.addWidget(self.gray)
+        self.mirror = QCheckBox("Mirror")
+        self.mirror.toggled.connect(self._adjust_changed)
+        row.addWidget(self.mirror)
+        row.addStretch(1)
+        b = QPushButton("Reset all")
         b.clicked.connect(self.reset_adjust)
-        h.addWidget(b)
+        row.addWidget(b)
+        g.addLayout(row, 2, 0, 1, 12)
         return box
 
-    def _slider(self, layout, text, lo, hi, value, suffix):
-        layout.addWidget(QLabel(text))
+    def _slider(self, grid, r, c, text, lo, hi, value, suffix):
+        grid.addWidget(QLabel(text), r, c)
         s = QSlider(Qt.Horizontal)
         s.setRange(lo, hi)
         s.setValue(value)
-        s.setMinimumWidth(110)
+        s.setMinimumWidth(90)
         label = QLabel("%d%s" % (value, suffix))
         label.setMinimumWidth(36)
         s.valueChanged.connect(lambda val: label.setText("%d%s" % (val, suffix)))
         s.valueChanged.connect(self._adjust_changed)
-        layout.addWidget(s)
-        layout.addWidget(label)
+        grid.addWidget(s, r, c + 1)
+        grid.addWidget(label, r, c + 2)
         return s
 
     # ================================================================ shared state
@@ -278,15 +362,24 @@ class CreateTab(QWidget):
         self._schedule_render()
 
     def adjust(self):
-        return compose.Adjust(brightness=self.bright.value() / 100.0, saturation=self.sat.value() / 100.0,
-                              blur_in=round(self.blur.value(), 3), grayscale=self.gray.isChecked())
+        return compose.Adjust(
+            brightness=self.bright.value() / 100.0, saturation=self.sat.value() / 100.0,
+            contrast=self.contrast.value() / 100.0, warmth=self.warmth.value() / 100.0,
+            blur_in=round(self.blur.value(), 3), sharpen=self.sharpen.value() / 100.0,
+            grayscale=self.gray.isChecked(), tint=self.tint.color() if self.tint_amount.value() else compose.Adjust.tint,
+            tint_amount=self.tint_amount.value() / 100.0,
+            vignette=self.vignette.value() / 100.0, grain=self.grain.value() / 100.0, mirror=self.mirror.isChecked())
 
     def set_adjust(self, a):
         self._filling = True
-        self.bright.setValue(int(round(a.brightness * 100)))
-        self.sat.setValue(int(round(a.saturation * 100)))
+        for slider, value in ((self.bright, a.brightness), (self.sat, a.saturation), (self.contrast, a.contrast),
+                              (self.warmth, a.warmth), (self.sharpen, a.sharpen), (self.tint_amount, a.tint_amount),
+                              (self.vignette, a.vignette), (self.grain, a.grain)):
+            slider.setValue(int(round(value * 100)))
         self.blur.setValue(a.blur_in)
         self.gray.setChecked(a.grayscale)
+        self.mirror.setChecked(a.mirror)
+        self.tint.set_color(a.tint if a.tint_amount > 0 else "#ff8a3d")
         self._filling = False
         self._adjust_changed()
 
@@ -301,7 +394,7 @@ class CreateTab(QWidget):
     def _kind_changed(self, *_):
         self.pages.setCurrentIndex(self.kind.currentIndex())
         if self.kind_key() == "color" and not self.set_name.text().strip():
-            self.set_name.setText("colour")
+            self.set_name.setText("pattern")
         self._schedule_render()
         self._update_buttons()
 
@@ -310,18 +403,6 @@ class CreateTab(QWidget):
         self.edit_label.setText(("  Editing <b>%s</b>: saving replaces it in the library." % name) if name else "")
         self.cancel_edit_btn.setVisible(bool(name))
         self.save_btn.setText("Save changes" if name else "Add to library")
-
-    def _gradient_changed(self, *_):
-        solid = self.gradient.currentData() == "none"
-        self.color2.setVisible(not solid)
-        self.color2_label.setVisible(not solid)
-        self._schedule_render()
-
-    def _swap_colors(self):
-        a, b = self.color1.color(), self.color2.color()
-        self.color1.set_color(b)
-        self.color2.set_color(a)
-        self._schedule_render()
 
     def _ready(self):
         if not self.layout_ or not self.layout_.monitors:
@@ -384,8 +465,8 @@ class CreateTab(QWidget):
                 target = self.same_preview
                 self._same_info()
             else:
-                tiles = compose.tiles_color(self.layout_, self.color1.color(), self.color2.color(),
-                                            self.gradient.currentData(), self.adjust(), scale)
+                tiles = compose.tiles_pattern(self.layout_, self.pattern_colors(), self.style.currentData(),
+                                              self.angle.value(), self.seed, self.adjust(), scale)
                 target = self.color_preview
             target.set_image(pil_to_pixmap(cut.make_preview(tiles, self.layout_, PREVIEW_PX_PER_IN)))
         except Exception as e:
@@ -698,10 +779,14 @@ class CreateTab(QWidget):
             self.slot_urls = dict(r.get("urls") or {})
             self._fill_each_table()
         else:
-            self.color1.set_color(r.get("color1", "#1e2a3a"))
-            self.color2.set_color(r.get("color2", "#5a3a6e"))
-            g = r.get("gradient", "vertical")
-            self.gradient.setCurrentIndex([k for k, _ in compose.GRADIENTS].index(g) if g in dict(compose.GRADIENTS) else 0)
+            colors, style, angle, seed = compose.pattern_from_recipe(r)
+            for cb, c in zip(self.colors, colors):
+                cb.set_color(c)
+            self.three.setChecked(len(colors) > 2)
+            self.style.setCurrentIndex(max(0, self.style.findData(style)))
+            self.angle.setValue(int(angle) % 360)
+            self.seed = seed or 1
+            self._style_changed()
         self._kind_changed()
 
     # ================================================================ saving
@@ -736,10 +821,9 @@ class CreateTab(QWidget):
                 source_url = next((u for u in self.slot_urls.values() if u), "")
                 source_path = next((s.path for s in self.slots.values() if s.path), "")
             else:
-                tiles = compose.tiles_color(self.layout_, self.color1.color(), self.color2.color(),
-                                            self.gradient.currentData(), a)
-                recipe.update(color1=self.color1.color(), color2=self.color2.color(),
-                              gradient=self.gradient.currentData())
+                colors, style = self.pattern_colors(), self.style.currentData()
+                tiles = compose.tiles_pattern(self.layout_, colors, style, self.angle.value(), self.seed, a)
+                recipe.update(colors=colors, style=style, angle=self.angle.value(), seed=self.seed)
             info = library.create_set(name, tiles, self.layout_, source=source_path, source_url=source_url,
                                       source_size=source_size, kind=k, source_path=source_path, recipe=recipe,
                                       tags=tags, replace=self.editing or None)
