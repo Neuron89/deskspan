@@ -29,9 +29,19 @@ def read_pid():
         return 0
 
 
+def stop_path():
+    return os.path.join(paths.data_dir(), "mouse-stop")
+
+
 def pid_alive(pid):
     if pid <= 0:
         return False
+    try:                                      # collect it if it is our own finished child (no zombies)
+        done, _status = os.waitpid(pid, os.WNOHANG)
+        if done == pid:
+            return False
+    except (ChildProcessError, OSError):
+        pass
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -172,6 +182,10 @@ def run():
         return 0                                   # already running
     with open(pid_path(), "w", encoding="ascii") as f:
         f.write(str(os.getpid()))
+    try:
+        os.remove(stop_path())                     # a stale stop request from before
+    except OSError:
+        pass
 
     eng = Engine(Q)
     first = eng.load_config()
@@ -227,7 +241,18 @@ def run():
             if reason != last_reason:
                 mouse.write_status(ok, reason, profile=(eng.cfg or {}).get("profile", ""))
                 last_reason = reason
-            stop.wait(1.0)
+            # a signal handler cannot run while the main thread sits in the run loop, so DeskSpan asks
+            # us to stop with a file; check it often so stopping feels immediate
+            for _ in range(4):
+                if os.path.exists(stop_path()):
+                    eng.reason = "stopped"
+                    try:
+                        os.remove(stop_path())
+                    except OSError:
+                        pass
+                    stop.set()
+                    break
+                stop.wait(0.25)
         Q.CFRunLoopStop(loop)
 
     t = threading.Thread(target=watch, daemon=True)

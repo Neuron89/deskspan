@@ -60,7 +60,17 @@ st = mouse.read_status()
 print("helper status:", st)
 assert st.get("reason"), "helper wrote no status"
 assert mouse.helper_running(), "helper is not running"
+t0 = time.time()
 assert mouse.stop_helper(5), "helper did not stop"
+print("stopped in %.1fs, status: %s" % (time.time() - t0, mouse.read_status()))
+from deskspan.core import mousehook_mac  # noqa: E402
+assert not os.path.exists(mousehook_mac.pid_path()), "pid file left behind"
+assert not mouse.helper_running()
+step("mouse helper can be started again")
+assert mouse.start_helper()
+time.sleep(2)
+assert mouse.helper_running(), "second start failed"
+assert mouse.stop_helper(5), "second stop failed"
 
 step("the app starts (offscreen) and quits")
 code = ("import os,sys; os.environ['QT_QPA_PLATFORM']='offscreen'; sys.path.insert(0, %r);"

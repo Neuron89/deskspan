@@ -335,15 +335,28 @@ def stop_helper(timeout=2.0):
         import signal
         from . import mousehook_mac
         pid = mousehook_mac.read_pid()
-        if mousehook_mac.pid_alive(pid):
+        if not mousehook_mac.pid_alive(pid):
+            return True
+        with open(mousehook_mac.stop_path(), "w", encoding="ascii") as f:
+            f.write("stop")
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and mousehook_mac.pid_alive(pid):
+            time.sleep(0.05)
+        if mousehook_mac.pid_alive(pid):          # not listening: make it go
             try:
                 os.kill(pid, signal.SIGTERM)
             except OSError:
                 pass
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline and helper_running():
-            time.sleep(0.05)
-        return not helper_running()
+            deadline = time.monotonic() + 1.0
+            while time.monotonic() < deadline and mousehook_mac.pid_alive(pid):
+                time.sleep(0.05)
+        alive = mousehook_mac.pid_alive(pid)
+        if not alive and mousehook_mac.read_pid() == pid:
+            try:
+                os.remove(mousehook_mac.pid_path())    # it was killed before it could tidy up
+            except OSError:
+                pass
+        return not alive
     if not IS_WINDOWS:
         return True
     k = _kernel32()
