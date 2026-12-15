@@ -1,0 +1,25 @@
+# environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# build output
+build/
+dist/
+*.spec.bak
+
+# never commit user data: profiles, cut sets, images
+*.jpg
+*.jpeg
+*.png
+*.bmp
+*.webp
+*.tif
+*.tiff
+profiles/
+sets/
+settings.json
+state.json
+*.log

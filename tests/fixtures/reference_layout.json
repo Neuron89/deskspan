@@ -1,0 +1,53 @@
+{
+  "note": "Three-monitor example: ultrawide at the bottom, a 27 inch above it, a tall monitor on the right.",
+  "monitors": {
+    "ultrawide-bottom": {
+      "label": "BOTTOM ULTRAWIDE",
+      "pixels": [
+        2560,
+        1080
+      ],
+      "ppi": 81.7203,
+      "x_in": 0.0,
+      "y_in": 14.3158,
+      "windows_rect_px": [
+        0,
+        0,
+        2560,
+        1080
+      ]
+    },
+    "top-27": {
+      "label": "TOP 27",
+      "pixels": [
+        1920,
+        1080
+      ],
+      "ppi": 81.7203,
+      "x_in": 3.8867,
+      "y_in": 0.0,
+      "windows_rect_px": [
+        383,
+        -1080,
+        2303,
+        0
+      ]
+    },
+    "right-tall": {
+      "label": "RIGHT TALL",
+      "pixels": [
+        2560,
+        2880
+      ],
+      "ppi": 139.6127,
+      "x_in": 32.0264,
+      "y_in": 7.4531,
+      "windows_rect_px": [
+        2560,
+        -1785,
+        5120,
+        1095
+      ]
+    }
+  }
+}
