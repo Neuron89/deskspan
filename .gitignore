@@ -23,3 +23,7 @@ sets/
 settings.json
 state.json
 *.log
+cache/
+
+# the README's screenshots are the one exception to the image rule
+!docs/screenshots/*.png
