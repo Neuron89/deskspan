@@ -19,7 +19,8 @@ the cursor to the point that is physically across the gap. The same layout fixes
 It's also a full wallpaper manager: a library with favourites and tags, different
 images per monitor, generated gradients and patterns, a full set of photo adjustments,
 automatic rotation with time-of-day and sunrise/sunset schedules, and fresh images
-from Wallhaven, Unsplash, Pexels, Lorem Picsum, Bing, NASA and Wikimedia Commons.
+from Wallhaven, Unsplash, Pexels, Wikimedia Commons, NASA, two museums' open
+collections, Lorem Picsum and Bing, all searched at once.
 
 ## Download
 
@@ -108,14 +109,22 @@ wallpaper a name and tags, then click **Apply now** or **Add to library**.
 
 ![Find images](docs/screenshots/wallhaven.png)
 
-The **Find images** tab looks for pictures online. Choose where from the list at the
-top left:
+The **Find images** tab looks for pictures online. You don't have to choose where:
+it starts on **All sources**, which sends your search to every site below that can
+search, all at once, and mixes the answers (each tile says where it came from). A
+site that is slow or down is simply left out. To look at one site alone, pick it
+from the list at the top left:
 
 | Source | Account needed | What you get |
 | --- | --- | --- |
+| All sources | No | One search across every site below that can search |
 | [Wallhaven](https://wallhaven.cc) | No (an API key is optional) | Search, with sorting and categories |
 | [Unsplash](https://unsplash.com) | A free access key | Search, or a random selection |
 | [Pexels](https://www.pexels.com) | A free API key | Search, or their curated photos |
+| [Wikimedia Commons](https://commons.wikimedia.org) | No | Search millions of freely licensed files |
+| [NASA](https://images.nasa.gov) | No | Search NASA's image library |
+| [Art Institute of Chicago](https://www.artic.edu/collection) | No | Public-domain art, up to 3000 pixels wide |
+| [Cleveland Museum of Art](https://www.clevelandart.org/open-access) | No | Open-access art |
 | [Lorem Picsum](https://picsum.photos) | No | A long list of Unsplash photos to scroll through |
 | Bing | No | Bing's images of the day from the last two weeks |
 
@@ -125,9 +134,11 @@ and more). Results are filtered to images big enough and the right shape for you
 desk. Click one to use it for whatever you're making on the Create tab. In
 per-monitor mode it goes to the selected monitor.
 
-To use Unsplash or Pexels, pick it in the list, click **API key...** and paste a key
-from [Unsplash](https://unsplash.com/oauth/applications) or
-[Pexels](https://www.pexels.com/api/). Both are free.
+Unsplash and Pexels join the all-sources search once they have a key: click
+**Add Unsplash / Pexels (free key)...** and paste a key from
+[Unsplash](https://unsplash.com/oauth/applications) or
+[Pexels](https://www.pexels.com/api/). Both are free. With no search words, All
+sources shows Wallhaven's current top wallpapers and the museums' collections.
 
 ### 4. Organise the library
 
@@ -222,6 +233,8 @@ moves.
   Wallhaven, and this can't be turned off; you choose the categories (General, Anime,
   People). Unsplash is always asked for its strictest safe-search. Pexels, Lorem
   Picsum, Bing, NASA and Wikimedia's picture of the day publish curated pictures only.
+  Wikimedia Commons search and the two museums have no safe-search setting: they are
+  encyclopaedic and museum collections, and can include nudity in art or photographs.
 - **API keys.** A Wallhaven API key is optional; Unsplash and Pexels need a free key.
   Keys are stored only on your computer, and each is sent only to its own site.
 - **Privacy.** DeskSpan sends each site only your search words and filters, plus

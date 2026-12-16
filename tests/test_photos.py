@@ -4,6 +4,7 @@ No network: every client gets a fake opener that records the requests it is hand
 import datetime
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import pytest
@@ -173,7 +174,7 @@ def test_redirects_stay_on_the_sites_hosts():
 
 def test_sources_and_helpers():
     keys = [k for k, *_ in photos.SOURCES]
-    assert keys[0] == "wallhaven" and set(keys) == set(photos.CLIENTS)
+    assert keys[:2] == ["all", "wallhaven"] and set(keys[1:]) == set(photos.CLIENTS)
     c = photos.make_client("unsplash", {"unsplash_access_key": "abc"})
     assert isinstance(c, photos.UnsplashClient) and c.api_key == "abc"
     assert photos.make_client("wallhaven", {}).api_key == ""
@@ -228,3 +229,181 @@ def test_wikimedia_is_a_rotation_source():
     assert "wikimedia" in feeds.FEED_KEYS
     assert library.source_label("wikimedia") == "Wikimedia Commons picture of the day"
     assert "wikimedia" in manager.__doc__
+
+
+# ---------------------------------------------------------------- Wikimedia Commons, NASA, museums
+
+def commons_answer(n=1, more=True, **info):
+    pages = {}
+    for i in range(n):
+        ii = {"url": "https://upload.wikimedia.org/wikipedia/commons/9/90/A%d.jpg?utm_source=x" % i, "width": 4032,
+              "height": 2688, "size": 123, "mime": "image/jpeg",
+              "thumburl": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/90/A.jpg/500px-A.jpg?utm_source=x",
+              "responsiveUrls": {"2": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/90/A.jpg/960px-A.jpg"},
+              "descriptionurl": "https://commons.wikimedia.org/wiki/File:A.jpg",
+              "extmetadata": {"Artist": {"value": '<a href="//x">Ann &amp; Bob</a>'}}}
+        ii.update(info)
+        pages[str(100 + i)] = {"pageid": 100 + i, "index": n - i, "imageinfo": [ii]}
+    d = {"query": {"pages": pages}}
+    if more:
+        d["continue"] = {"gsroffset": 30}
+    return d
+
+
+def test_commons_search_parses_orders_and_pages():
+    opener, calls = recorder(commons_answer(3))
+    page = photos.CommonsClient(opener=opener, sleep=lambda s: None).find("night city", 2, {})
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(calls[0].full_url).query)
+    assert q["gsrsearch"] == ["night city"] and q["gsroffset"] == ["30"] and q["gsrnamespace"] == ["6"]
+    assert [w.id for w in page.items] == ["102", "101", "100"]          # the site's own order (index)
+    w = page.items[0]
+    assert (w.source, w.site, w.size, w.author) == ("commons", "Wikimedia Commons", (4032, 2688), "Ann & Bob")
+    assert w.preview_url.endswith("960px-A.jpg") and page.has_more
+
+
+def test_commons_skips_other_kinds_and_other_hosts():
+    assert photos.parse_commons(commons_answer(1, mime="image/svg+xml")) == []
+    assert photos.parse_commons(commons_answer(1, url="https://evil.example/A.jpg")) == []
+    assert photos.parse_commons(commons_answer(1, url="http://upload.wikimedia.org/A.jpg")) == []
+    with pytest.raises(photos.PhotoError):
+        photos.parse_commons({"error": {"code": "cirrussearch-too-busy-error"}})
+
+
+def test_commons_tries_again_when_its_search_is_busy_and_needs_words():
+    answers = [{"error": {"code": "cirrussearch-too-busy-error"}}, commons_answer(1, more=False)]
+    waits = []
+    opener, calls = recorder(lambda req: answers.pop(0))
+    client = photos.CommonsClient(opener=opener, sleep=waits.append)
+    page = client.find("moon", 1, {})
+    assert len(page.items) == 1 and len(calls) == 2 and 1.5 in waits and not page.has_more
+    assert client.find("  ", 1, {}).items == [] and len(calls) == 2      # no words: nothing is asked
+
+
+def nasa_item(nid="PIA1", w=2800, h=1400, ending="jpg", **meta):
+    base = "https://images-assets.nasa.gov/image/%s/%s~" % (nid, nid)
+    data = {"nasa_id": nid, "center": "JPL", "secondary_creator": "NASA/JPL-Caltech"}
+    data.update(meta)
+    return {"data": [data], "links": [
+        {"href": base + "medium.jpg", "rel": "alternate", "width": 1280, "height": 640},
+        {"href": base + "thumb.jpg", "rel": "preview", "width": 640, "height": 320},
+        {"href": base + "orig." + ending, "rel": "canonical", "width": w, "height": h, "size": 9}]}
+
+
+def test_nasa_search_keeps_only_originals_with_a_known_size_and_kind():
+    items = [nasa_item("PIA1"), nasa_item("PIA2", w=None, h=None), nasa_item("PIA3", ending="tif"),
+             nasa_item("PIA4", secondary_creator="PIA4_file.jpg")]
+    answer = {"collection": {"items": items, "metadata": {"total_hits": 318}, "links": [{"rel": "next"}]}}
+    opener, calls = recorder(answer)
+    page = photos.NasaClient(opener=opener).find("nebula", 1, {})
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(calls[0].full_url).query)
+    assert q["q"] == ["nebula"] and q["media_type"] == ["image"]
+    assert [w.id for w in page.items] == ["PIA1", "PIA4"] and page.has_more and page.total == 318
+    w = page.items[0]
+    assert (w.size, w.author, w.page_url) == ((2800, 1400), "NASA/JPL-Caltech", "https://images.nasa.gov/details/PIA1")
+    assert w.image_url.endswith("~orig.jpg") and w.thumb_url.endswith("~thumb.jpg")
+    assert page.items[1].author == "NASA/JPL"                             # a file name is not a credit
+    assert photos.NasaClient(opener=opener).find("", 1, {}).items == []
+
+
+def test_art_institute_asks_for_every_word_and_public_domain_and_caps_the_width():
+    art = {"id": 8980, "title": "Landscape", "artist_title": "Vasily Kandinsky",
+           "image_id": "9694ca0c-c4c4-e48d-566f-4d248990cff4", "thumbnail": {"width": 8496, "height": 6694}}
+    small = dict(art, id=2, thumbnail={"width": 1000, "height": 500})
+    bad = dict(art, id=3, image_id="../../etc")
+    opener, calls = recorder({"data": [art, small, bad], "pagination": {"total": 424, "total_pages": 15}})
+    page = photos.ArticClient(opener=opener).find("night city", 1, {})
+    body = json.loads(urllib.parse.parse_qs(urllib.parse.urlsplit(calls[0].full_url).query)["params"][0])
+    must = body["query"]["bool"]["must"][0]["multi_match"]
+    assert must["query"] == "night city" and must["operator"] == "and"
+    assert {"term": {"is_public_domain": True}} in body["query"]["bool"]["filter"]
+    assert [w.id for w in page.items] == ["8980", "2"] and page.total == 424 and page.has_more
+    w = page.items[0]
+    assert w.size == (3000, 2364) and "/full/3000,/0/default.jpg" in w.image_url and "/full/400,/" in w.thumb_url
+    assert page.items[1].size == (1000, 500) and "/full/1000,/" in page.items[1].image_url     # never enlarged
+    photos.ArticClient(opener=opener).find("", 1, {})
+    body = json.loads(urllib.parse.parse_qs(urllib.parse.urlsplit(calls[1].full_url).query)["params"][0])
+    assert body["query"]["bool"]["must"] == []
+
+
+def test_cleveland_uses_the_print_jpeg():
+    def work(i, w="3400", h="2201"):
+        base = "https://openaccess-cdn.clevelandart.org/1933.220/1933.220_"
+        return {"id": i, "title": "Cloudy Mountains", "url": "https://clevelandart.org/art/1933.220",
+                "creators": [{"description": "Mi Youren (Chinese, 1072-1151)"}],
+                "images": {"web": {"url": base + "web.jpg", "width": "1263", "height": "817"},
+                           "print": {"url": base + "print.jpg", "width": w, "height": h, "filesize": "1446852"},
+                           "full": {"url": base + "full.tif", "width": "17333", "height": "11000"}}}
+    no_image = {"id": 9, "images": {}}
+    opener, calls = recorder({"info": {"total": 61}, "data": [work(1), no_image]})
+    page = photos.ClevelandClient(opener=opener).find("mountains", 2, {})
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(calls[0].full_url).query)
+    assert q["q"] == ["mountains"] and q["skip"] == ["30"] and q["cc0"] == ["1"]
+    assert len(page.items) == 1 and page.has_more and page.total == 61
+    w = page.items[0]
+    assert w.size == (3400, 2201) and w.image_url.endswith("_print.jpg") and w.author.startswith("Mi Youren")
+    assert w.site == "Cleveland Museum of Art"
+
+
+# ---------------------------------------------------------------- all sources at once
+
+class _Site:
+    """A stand-in source: pages of Wallpapers, or errors, in the order asked for."""
+
+    def __init__(self, key, pages):
+        self.key, self.pages, self.asked = key, list(pages), []
+
+    def find(self, query="", page=1, opts=None):
+        self.asked.append((query, page, dict(opts or {})))
+        answer = self.pages[page - 1] if page <= len(self.pages) else []
+        if isinstance(answer, Exception):
+            self.pages[page - 1] = ["again"]            # the next try of the same page works
+            raise answer
+        items = [wallhaven.Wallpaper(id="%s%d" % (n, page), page_url="", image_url="", thumb_url="", preview_url="",
+                                     size=(4000, 2000), source=self.key) for n in answer]
+        return wallhaven.Page(items=items, current=page, last=len(self.pages), total=10)
+
+    def thumbnail(self, w, kind="thumb"):
+        return "%s thumb %s" % (self.key, w.id)
+
+    def download(self, w, progress=None):
+        return "%s file %s" % (self.key, w.id)
+
+
+def test_all_sources_lists_what_can_search_now():
+    assert photos.searchable({}) == ["wallhaven", "commons", "nasa", "artic", "cleveland"]
+    assert photos.searchable({"pexels_api_key": "k"}) == ["wallhaven", "pexels", "commons", "nasa", "artic", "cleveland"]
+    assert photos.waiting_for_key({}) == ["Unsplash", "Pexels"]
+    assert photos.waiting_for_key({"unsplash_access_key": "u", "pexels_api_key": "p"}) == []
+    assert photos.interleave([[1, 2, 3], [], ["a"], ["x", "y"]]) == [1, "a", "x", 2, "y", 3]
+    assert isinstance(photos.make_client("all", {}), photos.AllClient)
+    # without search words only the sources that can browse are asked
+    assert photos.AllClient({}).sources("") == ["wallhaven", "artic", "cleveland"]
+
+
+def test_all_sources_mixes_results_and_pages_each_source_on_its_own():
+    sites = {"wallhaven": _Site("wallhaven", [["a", "b"], ["c"]]), "commons": _Site("commons", [["k"]]),
+             "nasa": _Site("nasa", [[]]), "artic": _Site("artic", [["p", "q"], ["r"], ["s"]]),
+             "cleveland": _Site("cleveland", [photos.PhotoError("down"), ["z"]])}
+    client = photos.AllClient({}, clients=sites)
+    one = client.find("moon", 1, {"sorting": "toplist"})
+    assert [w.name for w in one.items] == ["wallhaven-a1", "commons-k1", "artic-p1", "wallhaven-b1", "artic-q1"]
+    assert one.has_more and client.problems == {"cleveland": "down"}
+    assert sites["wallhaven"].asked[0][2]["sorting"] == "relevance"       # words given: best matches first
+    two = client.find("moon", 2, {"sorting": "toplist"})
+    assert [w.name for w in two.items] == ["wallhaven-c2", "artic-r2", "cleveland-again1"]
+    assert sites["cleveland"].asked == [("moon", 1, {"sorting": "relevance"})] * 2     # its page 1 again
+    assert len(sites["commons"].asked) == 1 and len(sites["nasa"].asked) == 1            # they had finished
+    three = client.find("moon", 3, {"sorting": "toplist"})
+    assert [w.name for w in three.items] == ["artic-s3", "cleveland-z2"] and not three.has_more
+    # the image's own site serves its thumbnail and file
+    assert client.thumbnail(one.items[1]) == "commons thumb k1" and client.download(one.items[2]) == "artic file p1"
+    # a new search starts every source again
+    assert client.find("sun", 1, {}).items and sites["commons"].asked[-1][:2] == ("sun", 1)
+
+
+def test_all_sources_fails_only_when_every_source_fails():
+    sites = {k: _Site(k, [photos.PhotoError("no %s" % k)]) for k in photos.searchable({})}
+    client = photos.AllClient({}, clients=sites)
+    with pytest.raises(photos.PhotoError):
+        client.find("moon", 1, {})
+    assert set(client.problems) == set(sites)

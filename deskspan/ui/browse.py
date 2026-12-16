@@ -1,9 +1,11 @@
-"""Find images inside the app: Wallhaven, Unsplash, Pexels, Lorem Picsum or Bing; thumbnails that
-fit the layout, pick one."""
+"""Find images inside the app: one search across every source at once (Wallhaven, Wikimedia Commons,
+NASA, museums, and Unsplash and Pexels once they have a key), or one source alone; thumbnails that fit
+the layout, pick one."""
 from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
+    QCheckBox, QComboBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
+    QPushButton,
     QVBoxLayout, QWidget,
 )
 
@@ -17,6 +19,11 @@ CREDITS = {
     "unsplash": "Photos from Unsplash with its safe-search on, free to use under the Unsplash License. "
                 "Each saved wallpaper links to the photo and its photographer.",
     "pexels": "Photos from Pexels, free to use under the Pexels License. Each saved wallpaper links to the photo.",
+    "commons": "Files from Wikimedia Commons, each under its own free licence (most ask for credit). "
+               "Each saved wallpaper links to the file's page, which names the author and licence.",
+    "nasa": "Images from NASA's image library. NASA's media guidelines apply.",
+    "artic": "Public-domain artworks from the Art Institute of Chicago (CC0), up to 3000 pixels wide.",
+    "cleveland": "Open-access artworks from the Cleveland Museum of Art (CC0).",
     "picsum": "Photos from Lorem Picsum (taken from Unsplash, Unsplash License). There is no search: scroll the list.",
     "bing": "Bing's images of the day from the last two weeks, for use as wallpaper. Microsoft's terms apply.",
 }
@@ -78,8 +85,8 @@ class BrowseTab(QWidget):
         self.source = QComboBox()
         for key, name, needs_key, *_rest in photos.SOURCES:
             self.source.addItem(name + (" (free key)" if needs_key else ""), key)
-        self.source.setCurrentIndex(max(0, self.source.findData(settings.get("find_source", "wallhaven"))))
-        self.source.setToolTip("Where to look for images")
+        self.source.setCurrentIndex(max(0, self.source.findData(settings.get("find_from", photos.ALL))))
+        self.source.setToolTip("Where to look for images. 'All sources' searches every site at once.")
         self.source.currentIndexChanged.connect(self._source_changed)
         row.addWidget(self.source)
         self.query = QLineEdit()
@@ -133,7 +140,7 @@ class BrowseTab(QWidget):
             row.addWidget(box)
         row.addStretch(1)
         self.key_btn = QPushButton()
-        self.key_btn.clicked.connect(self.edit_api_key)
+        self.key_btn.clicked.connect(self._key_clicked)
         row.addWidget(self.key_btn)
         v.addLayout(row)
 
@@ -173,7 +180,9 @@ class BrowseTab(QWidget):
         """The client of a source (the current one by default), with the API key saved for it."""
         key = key or self.source_key()
         if key not in self._clients:
-            self._clients[key] = photos.make_client(key, self.settings)
+            # "All sources" shares this tab's clients, so a key added here reaches it too
+            extra = {"clients": self._clients} if key == photos.ALL else {}
+            self._clients[key] = photos.make_client(key, self.settings, **extra)
         return self._clients[key]
 
     @property
@@ -181,7 +190,7 @@ class BrowseTab(QWidget):
         return self.client_for()
 
     def _source_changed(self):
-        self.settings["find_source"] = self.source_key()
+        self.settings["find_from"] = self.source_key()
         paths.save_settings(self.settings)
         self._show_controls()
         if self.loaded_once:
@@ -193,30 +202,49 @@ class BrowseTab(QWidget):
         wh = info["key"] == "wallhaven"
         for w in (self.query, self.search_btn, self.chips):
             w.setVisible(info["search"])
-        self.query.setPlaceholderText("Search %s, e.g. night city" % info["name"])
+        everything = info["key"] == photos.ALL
+        self.query.setPlaceholderText("Search every source at once, e.g. night city" if everything
+                                      else "Search %s, e.g. night city" % info["name"])
         self.sort.setVisible(wh)
         self.range.setVisible(wh and self.sort.currentData() == "toplist")
         for box in self.cats.values():
             box.setVisible(wh)
-        self.key_btn.setVisible(bool(info["setting"]))
+        self.key_btn.setVisible(everything or bool(info["setting"]))
         self._key_label()
 
     def _key_label(self):
         info = photos.source_info(self.source_key())
+        if info["key"] == photos.ALL:
+            waiting = photos.waiting_for_key(self.settings)
+            self.key_btn.setText("API keys..." if not waiting else "Add %s (free key)..." % " / ".join(waiting))
+            self.key_btn.setToolTip("Unsplash and Pexels join the search once you add a free key for them.")
+            return
+        self.key_btn.setToolTip("")
         if not info["setting"]:
             return
         has = bool(self.client.api_key)
         self.key_btn.setText("API key: set" if has else ("API key..." if info["needs_key"] else "API key (optional)..."))
 
-    def edit_api_key(self):
-        info = photos.source_info(self.source_key())
+    def _key_clicked(self):
+        if self.source_key() != photos.ALL:
+            self.edit_api_key()
+            return
+        menu = QMenu(self)
+        for key, name, needs_key, _search, setting, _url in photos.SOURCES:
+            if setting:
+                state = "set" if self.settings.get(setting) else ("needed, free" if needs_key else "optional")
+                menu.addAction("%s key (%s)..." % (name, state), lambda k=key: self.edit_api_key(k))
+        menu.exec(self.key_btn.mapToGlobal(self.key_btn.rect().bottomLeft()))
+
+    def edit_api_key(self, key=None):
+        info = photos.source_info(key or self.source_key())
         need = ("%s needs a free API key. Get one at\n%s" if info["needs_key"]
                 else "Optional. An API key from your %s account (%s).") % (info["name"], info["key_url"])
         text, ok = QInputDialog.getText(
             self, "%s API key" % info["name"],
             need + "\nIt is stored only in this PC's DeskSpan settings and sent only to %s. "
             "Leave empty to remove it.\nDeskSpan always asks for safe-for-work results only." % info["name"],
-            QLineEdit.Password, self.client.api_key)
+            QLineEdit.Password, self.client_for(info["key"]).api_key)
         if not ok:
             return
         key = text.strip()
@@ -337,16 +365,18 @@ class BrowseTab(QWidget):
         self.page = page
         layout = self.get_layout()
         client = self.client
-        credit = CREDITS.get(self.source_key(), "")
+        everything = self.source_key() == photos.ALL
+        credit = self._all_credit(client) if everything else CREDITS.get(self.source_key(), "")
         for w in page.items:
-            if w.id in self.items:
+            if w.name in self.items:
                 continue
             soft = wallhaven.soft_monitors(layout, w.size) if layout else []
-            text = w.resolution + ("\nsoft on %d monitor%s" % (len(soft), "" if len(soft) == 1 else "s") if soft else "")
+            text = w.resolution + ("  ·  " + w.site if everything else "")
+            text += "\nsoft on %d monitor%s" % (len(soft), "" if len(soft) == 1 else "s") if soft else ""
             item = QListWidgetItem(self._placeholder, text)
             item.setData(Qt.UserRole, w)
             item.setSizeHint(QSize(TILE.width() + 12, TILE.height() + 42))
-            by = ("\nPhoto: %s" % w.author[:120]) if w.author else ""
+            by = "\nFrom %s" % w.site + (("\nBy: %s" % w.author[:120]) if w.author else "")
             if soft:
                 item.setForeground(QColor("#f0ad4e"))
                 labels = [m.label or m.key for m in layout.monitors if m.key in soft]
@@ -355,20 +385,40 @@ class BrowseTab(QWidget):
             else:
                 item.setToolTip("%s%s\nSharp on every monitor\nClick to use it" % (w.resolution, by))
             self.list.addItem(item)
-            self.items[w.id] = item
-            self._run(self.thumb_pool, w.id, lambda w=w: client.thumbnail(w, "thumb"), self._thumb_ready, lambda *_a: None)
+            self.items[w.name] = item
+            self._run(self.thumb_pool, w.name, lambda w=w: client.thumbnail(w, "thumb"), self._thumb_ready, lambda *_a: None)
         self.more.setEnabled(page.has_more)
         self._empty_pages = 0 if self.items else self._empty_pages + 1
         if not self.items and page.has_more and self._empty_pages < 3:
             self.load_more()            # everything on this page was filtered out: try the next one
         elif not self.items:
-            self.status.setText("Nothing found. Try another search, or relax Size / Match desk shape.")
+            self.status.setText("Nothing found. Try another search, or relax Size / Match desk shape. %s" % (
+                credit if everything and getattr(client, "problems", None) else ""))
         elif page.total > len(self.items):
             self.status.setText("%d of %d images%s. %s" % (len(self.items), page.total,
                                                            "" if page.has_more else " (end of results)", credit))
         else:
             self.status.setText("%d image%s%s. %s" % (len(self.items), "" if len(self.items) == 1 else "s",
                                                        "" if page.has_more else " (end of results)", credit))
+
+    def _all_credit(self, client):
+        """Status text for an all-sources search: where the images came from, and what is missing."""
+        seen = []
+        for i in range(self.list.count()):
+            w = self.list.item(i).data(Qt.UserRole)
+            if w is not None and w.site not in seen:
+                seen.append(w.site)
+        for w in self.page.items if self.page else []:
+            if w.site not in seen:
+                seen.append(w.site)
+        text = "From %s. Each site's terms and each image's licence apply." % ", ".join(seen) if seen else ""
+        quiet = [photos.source_name(k) for k in getattr(client, "problems", {})]
+        if quiet:
+            text += " No answer from %s just now." % ", ".join(quiet)
+        waiting = photos.waiting_for_key(self.settings)
+        if waiting:
+            text += " Add a free key to include %s." % " and ".join(waiting)
+        return text
 
     def _thumb_ready(self, wid, path):
         item = self.items.get(wid)
