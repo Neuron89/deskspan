@@ -53,7 +53,7 @@ class MainWindow(QMainWindow):
 
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
-        for widget, text in ((self.library, "Library"), (self.create, "Create"), (self.browse, "Find on Wallhaven"),
+        for widget, text in ((self.library, "Library"), (self.create, "Create"), (self.browse, "Find images"),
                              (self.rotation, "Rotation"), (self.monitors, "Monitors"), (self.mouse, "Mouse")):
             self.tabs.addTab(widget, text)
         self.tabs.currentChanged.connect(self._tab_changed)
@@ -131,7 +131,7 @@ class MainWindow(QMainWindow):
 
     # ================================================================ creating and editing
     def _wallhaven_picked(self, w):
-        self.create.pick_wallhaven(w, self.browse.client)
+        self.create.pick_wallhaven(w, self.browse.client_for(w.source))
         self.tabs.setCurrentWidget(self.create)
 
     def _edit_set(self, info):
@@ -201,8 +201,9 @@ class MainWindow(QMainWindow):
 
         def done(result):
             self._rotating = False
-            name, _report = result
-            self._after_change("Changed to '%s'" % name)
+            name, report = result
+            fitted = (". %s." % library.FITTED_NOTE) if library.was_fitted(report) else ""
+            self._after_change("Changed to '%s'%s" % (name, fitted))
 
         def failed(message):
             self._rotating = False

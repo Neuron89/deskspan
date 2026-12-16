@@ -18,7 +18,7 @@ import time
 
 from . import paths
 
-DEFAULT_OPTIONS = {"enabled": False, "corner_mode": "nearest", "bypass_ctrl": True}
+DEFAULT_OPTIONS = {"enabled": True, "corner_mode": "nearest", "bypass_ctrl": True}
 CORNER_MODES = ("nearest", "block")
 CONFIG_VERSION = 1
 MUTEX_NAME = "Local\\DeskSpanMouse"

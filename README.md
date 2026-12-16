@@ -19,7 +19,7 @@ the cursor to the point that is physically across the gap. The same layout fixes
 It's also a full wallpaper manager: a library with favourites and tags, different
 images per monitor, generated gradients and patterns, a full set of photo adjustments,
 automatic rotation with time-of-day and sunrise/sunset schedules, and fresh images
-from Wallhaven, Bing and NASA.
+from Wallhaven, Unsplash, Pexels, Lorem Picsum, Bing, NASA and Wikimedia Commons.
 
 ## Download
 
@@ -104,14 +104,30 @@ wallpaper a name and tags, then click **Apply now** or **Add to library**.
 
 ![Crop preview](docs/screenshots/crop.png)
 
-### 3. Find images on Wallhaven
+### 3. Find images
 
-![Wallhaven browser](docs/screenshots/wallhaven.png)
+![Find images](docs/screenshots/wallhaven.png)
 
-The **Find on Wallhaven** tab searches [wallhaven.cc](https://wallhaven.cc). Results
-are filtered to images big enough and the right shape for your desk. Click one to
-use it for whatever you're making on the Create tab. In per-monitor mode it goes to
-the selected monitor.
+The **Find images** tab looks for pictures online. Choose where from the list at the
+top left:
+
+| Source | Account needed | What you get |
+| --- | --- | --- |
+| [Wallhaven](https://wallhaven.cc) | No (an API key is optional) | Search, with sorting and categories |
+| [Unsplash](https://unsplash.com) | A free access key | Search, or a random selection |
+| [Pexels](https://www.pexels.com) | A free API key | Search, or their curated photos |
+| [Lorem Picsum](https://picsum.photos) | No | A long list of Unsplash photos to scroll through |
+| Bing | No | Bing's images of the day from the last two weeks |
+
+Type what you're after, or click one of the quick ideas under the search box
+(cyberpunk, sci-fi, fantasy, landscape, ocean, cars, motorcycles, synthwave, lofi
+and more). Results are filtered to images big enough and the right shape for your
+desk. Click one to use it for whatever you're making on the Create tab. In
+per-monitor mode it goes to the selected monitor.
+
+To use Unsplash or Pexels, pick it in the list, click **API key...** and paste a key
+from [Unsplash](https://unsplash.com/oauth/applications) or
+[Pexels](https://www.pexels.com/api/). Both are free.
 
 ### 4. Organise the library
 
@@ -122,13 +138,17 @@ Everything you make is saved in the **Library**:
 - **Search** by name, tag or source, filter by favourites or tag, and sort by name,
   newest, or recently used.
 - **Double-click** a wallpaper to put it on the desktop. **Previous** goes back.
+  A wallpaper made for other monitors (at another desk, or before you added a
+  screen) still works: DeskSpan fits it to the monitors you have now, cutting the
+  original picture again at true scale when it still has it, and says **Fitted to
+  this screen setup**.
 - **Favourite**, **tag**, **rename** or **delete** several wallpapers at once (select
   with Ctrl or Shift).
 - **Edit** opens a wallpaper on the Create tab with the choices it was made with, so
   you can re-crop or re-adjust it.
 - **Import folder** turns every image in a folder into a wallpaper in one go.
 
-Right-click a wallpaper for more, including opening its Wallhaven page.
+Right-click a wallpaper for more, including opening the page its picture came from.
 
 ### 5. Rotate automatically
 
@@ -136,7 +156,8 @@ On the **Rotation** tab:
 
 - Change the wallpaper every few minutes, hours or days.
 - Choose from all wallpapers, favourites, a tag, **New from Wallhaven**, **Bing image
-  of the day** or **NASA picture of the day**.
+  of the day**, **NASA picture of the day** or **Wikimedia Commons picture of the day**.
+  Wallpapers made for other monitors are included and fitted to yours.
 - Shuffle (every wallpaper once before any repeats) or go in order.
 - **Time of day:** use different wallpapers at different times, for example tag
   `day` from 07:00 and `night` from sunset. Sunrise and sunset are worked out on your
@@ -144,7 +165,7 @@ On the **Rotation** tab:
 - **New from Wallhaven** fetches an image you haven't had before for a saved search,
   cuts it for your desk and adds it to the library. Older automatic ones are cleaned
   up; favourites are always kept.
-- **Picture of the day** from Bing or NASA is fetched once a day. It's spanned across
+- **Picture of the day** from Bing, NASA or Wikimedia Commons is fetched once a day. It's spanned across
   the desk when it's big enough, otherwise shown whole on each monitor over a blurred
   copy of itself. No account is needed.
 
@@ -155,9 +176,10 @@ The tray or menu bar icon has **Next**, **Previous**, **Favourite this wallpaper
 
 ### 6. Fix the mouse
 
-On the **Mouse** tab, tick **Fix the mouse between monitors**. The cursor then moves
-from screen to screen in a straight line, as if the screens were one surface with
-gaps for the bezels.
+The mouse fix is on from the start. The cursor moves from screen to screen in a
+straight line, as if the screens were one surface with gaps for the bezels. To turn
+it off, untick **Fix the mouse between monitors** on the **Mouse** tab (or use the
+switch in the tray menu); it stays off until you turn it back on.
 
 - **When nothing is directly across**, for example past the corner of a smaller
   screen, the cursor can either jump to the nearest point of the next monitor or
@@ -194,18 +216,22 @@ moves.
   is clearly a different size on one screen.
 - Calibrate from where you normally sit.
 
-## Wallhaven
+## Image sources
 
-- **Safe-for-work only.** DeskSpan only requests and shows SFW results, and this
-  can't be turned off. You choose the categories (General, Anime, People).
-- **API key (optional).** A Wallhaven API key can be saved in settings. It is stored
-  only on your computer and is sent only to Wallhaven.
-- **Privacy.** DeskSpan sends Wallhaven only your search terms and filters, plus your
-  API key if you saved one. Nothing else about you or your computer is sent. The
-  daily pictures come from Bing's and NASA's public addresses, with nothing about
-  you sent at all.
-- **Credit.** Every saved wallpaper keeps a link to its Wallhaven page. The images
-  belong to their authors, and Wallhaven's terms apply.
+- **Safe-for-work only.** DeskSpan only requests and shows SFW results from
+  Wallhaven, and this can't be turned off; you choose the categories (General, Anime,
+  People). Unsplash is always asked for its strictest safe-search. Pexels, Lorem
+  Picsum, Bing, NASA and Wikimedia's picture of the day publish curated pictures only.
+- **API keys.** A Wallhaven API key is optional; Unsplash and Pexels need a free key.
+  Keys are stored only on your computer, and each is sent only to its own site.
+- **Privacy.** DeskSpan sends each site only your search words and filters, plus
+  your key for that site if you saved one. Nothing else about you or your computer
+  is sent. The daily pictures come from Bing's, NASA's and Wikimedia's public
+  addresses, with nothing about you sent at all.
+- **Credit.** Every saved wallpaper keeps a link to the page it came from, and the
+  Find tab shows the photographer where the site names one. When you use an Unsplash
+  photo, DeskSpan tells Unsplash it was downloaded, as their rules ask. The images
+  belong to their authors, and each site's terms apply.
 
 ## Command line
 
@@ -228,10 +254,10 @@ On a Mac the program is `/Applications/DeskSpan.app/Contents/MacOS/DeskSpan`.
 
 ```
 profiles/        saved monitor layouts
-sets/            wallpapers (one image per monitor, a preview, and how it was made)
-cache/           Wallhaven thumbnails and recent downloads
+sets/            wallpapers (one image per monitor, a preview, how it was made, and copies fitted to other monitors)
+cache/           thumbnails and recent downloads
 update/          a new version while it downloads (removed after the update)
-settings.json    preferences, rotation settings, optional Wallhaven API key
+settings.json    preferences, rotation settings, API keys for the image sites
 ```
 
 To uninstall, quit DeskSpan from its icon, turn off **Start DeskSpan when I sign in**
@@ -245,7 +271,8 @@ settings too, delete the data folder.
 - **Portrait monitors** work when they're rotated in the system's display settings.
 - **Changing your display arrangement** (a resolution or position in display
   settings) means you need to calibrate again. Wallpapers made for the old
-  arrangement are kept but skipped by rotation.
+  arrangement are fitted to the new one when they're applied. The fitted copy is
+  kept in the wallpaper's folder, so it's quick the next time.
 - **macOS Spaces:** macOS sets wallpapers for the current Space only.
 - **Large images** can freeze the window for a few seconds while they're cut.
 - **Mirrored displays** count as one monitor.
@@ -282,8 +309,8 @@ detection, wallpapers and the mouse hook use Windows APIs directly through `ctyp
 On a Mac they use CoreGraphics, AppKit and a Quartz event tap through PyObjC.
 
 ```
-deskspan/core/   layout, detection, cutting and composing, library, rotation, Wallhaven, mouse routing
-deskspan/ui/     Qt interface: library, create, Wallhaven, rotation, monitors and calibration, mouse
+deskspan/core/   layout, detection, cutting and composing, library, rotation, image sites, mouse routing
+deskspan/ui/     Qt interface: library, create, find images, rotation, monitors and calibration, mouse
 tests/           unit tests
 ```
 

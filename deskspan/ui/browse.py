@@ -1,4 +1,5 @@
-"""Browse Wallhaven inside the app: search, thumbnails that fit the layout, pick one."""
+"""Find images inside the app: Wallhaven, Unsplash, Pexels, Lorem Picsum or Bing; thumbnails that
+fit the layout, pick one."""
 from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
@@ -6,10 +7,19 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from ..core import cut, paths, wallhaven
+from ..core import cut, paths, photos, wallhaven
+from .common import FlowLayout
 
 FITS = [("Sharp on every monitor", cut.UPSCALE_WARN), ("Allow some softness (up to 2x)", 2.0), ("Any size", None)]
 TILE = QSize(300, 200)
+CREDITS = {
+    "wallhaven": "Safe-for-work results only. Images come from wallhaven.cc; their terms and each image's licence apply.",
+    "unsplash": "Photos from Unsplash with its safe-search on, free to use under the Unsplash License. "
+                "Each saved wallpaper links to the photo and its photographer.",
+    "pexels": "Photos from Pexels, free to use under the Pexels License. Each saved wallpaper links to the photo.",
+    "picsum": "Photos from Lorem Picsum (taken from Unsplash, Unsplash License). There is no search: scroll the list.",
+    "bing": "Bing's images of the day from the last two weeks, for use as wallpaper. Microsoft's terms apply.",
+}
 
 
 class _Signals(QObject):
@@ -44,13 +54,13 @@ def placeholder_icon():
 
 
 class BrowseTab(QWidget):
-    picked = Signal(object)   # a wallhaven.Wallpaper
+    picked = Signal(object)   # a wallhaven.Wallpaper (from any source)
 
     def __init__(self, get_layout, settings, parent=None):
         super().__init__(parent)
         self.get_layout = get_layout
         self.settings = settings
-        self.client = wallhaven.Client(settings.get("wallhaven_api_key", ""))
+        self._clients = {}
         self.generation = 0
         self.page = None
         self.loading = False
@@ -65,13 +75,19 @@ class BrowseTab(QWidget):
 
         v = QVBoxLayout(self)
         row = QHBoxLayout()
+        self.source = QComboBox()
+        for key, name, needs_key, *_rest in photos.SOURCES:
+            self.source.addItem(name + (" (free key)" if needs_key else ""), key)
+        self.source.setCurrentIndex(max(0, self.source.findData(settings.get("find_source", "wallhaven"))))
+        self.source.setToolTip("Where to look for images")
+        self.source.currentIndexChanged.connect(self._source_changed)
+        row.addWidget(self.source)
         self.query = QLineEdit()
-        self.query.setPlaceholderText("Search Wallhaven, e.g. night city")
         self.query.returnPressed.connect(self.search)
         row.addWidget(self.query, 1)
-        b = QPushButton("Search")
-        b.clicked.connect(self.search)
-        row.addWidget(b)
+        self.search_btn = QPushButton("Search")
+        self.search_btn.clicked.connect(self.search)
+        row.addWidget(self.search_btn)
         self.sort = QComboBox()
         for text, value in wallhaven.SORTS:
             self.sort.addItem(text, value)
@@ -85,14 +101,15 @@ class BrowseTab(QWidget):
         row.addWidget(self.range)
         v.addLayout(row)
 
-        row = QHBoxLayout()
+        self.chips = QWidget()
+        flow = FlowLayout(self.chips, spacing=4)
         for theme in wallhaven.THEMES:
             chip = QPushButton(theme)
             chip.setStyleSheet("padding: 3px 10px; border-radius: 10px;")
+            chip.setCursor(Qt.PointingHandCursor)
             chip.clicked.connect(lambda _checked=False, t=theme: self._chip(t))
-            row.addWidget(chip)
-        row.addStretch(1)
-        v.addLayout(row)
+            flow.addWidget(chip)
+        v.addWidget(self.chips)
 
         row = QHBoxLayout()
         row.addWidget(QLabel("Size:"))
@@ -137,7 +154,7 @@ class BrowseTab(QWidget):
         v.addWidget(self.list, 1)
 
         row = QHBoxLayout()
-        self.status = QLabel("Safe-for-work results only. Images come from wallhaven.cc; their terms and each image's licence apply.")
+        self.status = QLabel(CREDITS["wallhaven"])
         self.status.setWordWrap(True)
         row.addWidget(self.status, 1)
         self.more = QPushButton("Load more")
@@ -145,30 +162,72 @@ class BrowseTab(QWidget):
         self.more.setEnabled(False)
         row.addWidget(self.more)
         v.addLayout(row)
+        self._show_controls()
         self._sort_changed()
+
+    # ---- sources and keys
+    def source_key(self):
+        return self.source.currentData() or "wallhaven"
+
+    def client_for(self, key=None):
+        """The client of a source (the current one by default), with the API key saved for it."""
+        key = key or self.source_key()
+        if key not in self._clients:
+            self._clients[key] = photos.make_client(key, self.settings)
+        return self._clients[key]
+
+    @property
+    def client(self):
+        return self.client_for()
+
+    def _source_changed(self):
+        self.settings["find_source"] = self.source_key()
+        paths.save_settings(self.settings)
+        self._show_controls()
+        if self.loaded_once:
+            self.search()
+
+    def _show_controls(self):
+        """Show only the controls the chosen source understands."""
+        info = photos.source_info(self.source_key())
+        wh = info["key"] == "wallhaven"
+        for w in (self.query, self.search_btn, self.chips):
+            w.setVisible(info["search"])
+        self.query.setPlaceholderText("Search %s, e.g. night city" % info["name"])
+        self.sort.setVisible(wh)
+        self.range.setVisible(wh and self.sort.currentData() == "toplist")
+        for box in self.cats.values():
+            box.setVisible(wh)
+        self.key_btn.setVisible(bool(info["setting"]))
         self._key_label()
 
-    # ---- settings
     def _key_label(self):
-        self.key_btn.setText("API key: set" if self.client.api_key else "API key (optional)...")
+        info = photos.source_info(self.source_key())
+        if not info["setting"]:
+            return
+        has = bool(self.client.api_key)
+        self.key_btn.setText("API key: set" if has else ("API key..." if info["needs_key"] else "API key (optional)..."))
 
     def edit_api_key(self):
+        info = photos.source_info(self.source_key())
+        need = ("%s needs a free API key. Get one at\n%s" if info["needs_key"]
+                else "Optional. An API key from your %s account (%s).") % (info["name"], info["key_url"])
         text, ok = QInputDialog.getText(
-            self, "Wallhaven API key",
-            "Optional. An API key from your Wallhaven account settings.\n"
-            "It is stored only in this PC's DeskSpan settings. Leave empty to remove it.\n"
-            "DeskSpan always asks for safe-for-work results only.",
+            self, "%s API key" % info["name"],
+            need + "\nIt is stored only in this PC's DeskSpan settings and sent only to %s. "
+            "Leave empty to remove it.\nDeskSpan always asks for safe-for-work results only." % info["name"],
             QLineEdit.Password, self.client.api_key)
         if not ok:
             return
         key = text.strip()
         if key:
-            self.settings["wallhaven_api_key"] = key
+            self.settings[info["setting"]] = key
         else:
-            self.settings.pop("wallhaven_api_key", None)
+            self.settings.pop(info["setting"], None)
         paths.save_settings(self.settings)
-        self.client = wallhaven.Client(key)
+        self._clients.pop(info["key"], None)
         self._key_label()
+        self.search()
 
     def categories(self):
         return {c: box.isChecked() for c, box in self.cats.items()}
@@ -179,7 +238,7 @@ class BrowseTab(QWidget):
         self.search()
 
     def _sort_changed(self):
-        self.range.setVisible(self.sort.currentData() == "toplist")
+        self.range.setVisible(self.source_key() == "wallhaven" and self.sort.currentData() == "toplist")
         if self.loaded_once:
             self.search()
 
@@ -243,6 +302,7 @@ class BrowseTab(QWidget):
         self.thumb_pool.clear()
         self.page = None
         self.items = {}
+        self._empty_pages = 0
         self.list.clear()
         self._describe_need()
         self._load(1)
@@ -253,14 +313,19 @@ class BrowseTab(QWidget):
 
     def _load(self, page_number):
         atleast, ratios = self.requirements()
-        params = wallhaven.build_params(
-            self.query.text(), self.sort.currentData(), self.range.currentData(), page_number, self.categories(),
-            atleast, ratios, self.page.seed if self.page else None)
+        layout = self.get_layout()
+        shape = wallhaven.canvas_ratio(layout) if layout and layout.monitors and self.shape.isChecked() else None
+        opts = {"sorting": self.sort.currentData(), "top_range": self.range.currentData(),
+                "categories": self.categories(), "atleast": atleast, "ratios": ratios, "shape": shape,
+                "seed": self.page.seed if self.page else None}
+        info = photos.source_info(self.source_key())
+        query = self.query.text() if info["search"] else ""
         self.loading = True
         self.more.setEnabled(False)
-        self.status.setText("Searching Wallhaven...")
+        self.status.setText("Looking on %s..." % info["name"])
         client = self.client
-        self._run(self.search_pool, page_number, lambda: client.search(params), self._results, self._search_failed)
+        self._run(self.search_pool, page_number, lambda: client.find(query, page_number, opts), self._results,
+                  self._search_failed)
 
     def _search_failed(self, _tag, message):
         self.loading = False
@@ -272,6 +337,7 @@ class BrowseTab(QWidget):
         self.page = page
         layout = self.get_layout()
         client = self.client
+        credit = CREDITS.get(self.source_key(), "")
         for w in page.items:
             if w.id in self.items:
                 continue
@@ -280,24 +346,29 @@ class BrowseTab(QWidget):
             item = QListWidgetItem(self._placeholder, text)
             item.setData(Qt.UserRole, w)
             item.setSizeHint(QSize(TILE.width() + 12, TILE.height() + 42))
+            by = ("\nPhoto: %s" % w.author[:120]) if w.author else ""
             if soft:
                 item.setForeground(QColor("#f0ad4e"))
                 labels = [m.label or m.key for m in layout.monitors if m.key in soft]
-                item.setToolTip("%s\nWould be enlarged more than %.1fx on: %s\nClick to preview" % (
-                    w.resolution, cut.UPSCALE_WARN, ", ".join(labels)))
+                item.setToolTip("%s%s\nWould be enlarged more than %.1fx on: %s\nClick to use it" % (
+                    w.resolution, by, cut.UPSCALE_WARN, ", ".join(labels)))
             else:
-                item.setToolTip("%s\nSharp on every monitor\nClick to preview" % w.resolution)
+                item.setToolTip("%s%s\nSharp on every monitor\nClick to use it" % (w.resolution, by))
             self.list.addItem(item)
             self.items[w.id] = item
             self._run(self.thumb_pool, w.id, lambda w=w: client.thumbnail(w, "thumb"), self._thumb_ready, lambda *_a: None)
         self.more.setEnabled(page.has_more)
-        if not self.items:
+        self._empty_pages = 0 if self.items else self._empty_pages + 1
+        if not self.items and page.has_more and self._empty_pages < 3:
+            self.load_more()            # everything on this page was filtered out: try the next one
+        elif not self.items:
             self.status.setText("Nothing found. Try another search, or relax Size / Match desk shape.")
+        elif page.total > len(self.items):
+            self.status.setText("%d of %d images%s. %s" % (len(self.items), page.total,
+                                                           "" if page.has_more else " (end of results)", credit))
         else:
-            self.status.setText("%d of %d images%s. Safe-for-work only. Images come from wallhaven.cc; "
-                                "their terms and each image's licence apply." % (
-                                    len(self.items), max(page.total, len(self.items)),
-                                    "" if page.has_more else " (end of results)"))
+            self.status.setText("%d image%s%s. %s" % (len(self.items), "" if len(self.items) == 1 else "s",
+                                                       "" if page.has_more else " (end of results)", credit))
 
     def _thumb_ready(self, wid, path):
         item = self.items.get(wid)

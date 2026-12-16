@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import APP_NAME
-from ..core import cut, library, manager, paths, wallhaven
+from ..core import cut, feeds, library, manager, paths, wallhaven
 
 LIMITS = [("Sharp on every monitor", cut.UPSCALE_WARN), ("Allow some softness (up to 2x)", 2.0), ("Any size", None)]
 LOGIN_TEXT = "Start DeskSpan when I sign in to Windows" if sys.platform == "win32" else "Start DeskSpan when I log in"
@@ -115,7 +115,7 @@ class RotationTab(QWidget):
         daily = rot["daily"]
         self.daily_box = QGroupBox("Picture of the day")
         f = QFormLayout(self.daily_box)
-        note = QLabel("Bing and NASA publish one picture a day. DeskSpan fetches it once, makes a wallpaper of it "
+        note = QLabel("Bing, NASA and Wikimedia Commons publish one picture a day. DeskSpan fetches it once, makes a wallpaper of it "
                       "(tag 'daily') and keeps the newest ones. No account needed.")
         note.setWordWrap(True)
         f.addRow(note)
@@ -217,14 +217,14 @@ class RotationTab(QWidget):
     # ---- sources
     def _sources(self):
         return ["all", "favorites", "untagged"] + ["tag:" + t for t in library.all_tags()] + \
-            ["wallhaven", "bing", "apod"]
+            ["wallhaven"] + list(feeds.FEED_KEYS)
 
     def _fill_source_box(self, box, value):
         box.blockSignals(True)
         box.clear()
         sources = self._sources()
         if value and value not in sources:
-            sources.insert(-3, value)          # a tag that no set uses any more: keep showing it
+            sources.insert(-1 - len(feeds.FEED_KEYS), value)          # a tag that no set uses any more: keep showing it
         for s in sources:
             box.addItem(library.source_label(s), s)
         box.setCurrentIndex(max(0, box.findData(value or "all")))
@@ -309,7 +309,7 @@ class RotationTab(QWidget):
         uses = {self.source.currentData()} | {self.schedule.cellWidget(r, 1).currentData()
                                               for r in range(self.schedule.rowCount())}
         self.wh_box.setVisible("wallhaven" in uses)
-        self.daily_box.setVisible(bool(uses & {"bing", "apod"}))
+        self.daily_box.setVisible(bool(uses & set(feeds.FEED_KEYS)))
         self.wh_range.setVisible(self.wh_sort.currentData() == "toplist")
         sun = any(self.schedule.cellWidget(r, 0).kind.currentData() != "time" for r in range(self.schedule.rowCount()))
         for w in (self.loc_label, self.lat, self.lon, self.sun_label):

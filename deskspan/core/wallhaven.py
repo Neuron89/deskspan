@@ -21,7 +21,11 @@ from . import cut, paths
 API_SEARCH = "https://wallhaven.cc/api/v1/search"
 USER_AGENT = "%s/%s (desktop wallpaper tool)" % (APP_NAME, __version__)
 PURITY_SFW = "100"
-THEMES = ["cyberpunk", "night city", "japan", "neon", "minimal", "nature", "space", "mountains", "abstract"]
+# quick-search chips on the Find tab (also used as search words for the other photo sources)
+THEMES = ["cyberpunk", "night city", "japan", "neon", "minimal", "nature", "space", "mountains", "abstract",
+          "sci-fi", "fantasy", "landscape", "ocean", "forest", "city skyline", "architecture", "aerial",
+          "sunset", "rain", "autumn", "winter", "dark", "retro", "synthwave", "lofi", "anime", "gaming",
+          "cars", "motorcycles", "aviation"]
 SORTS = [("Top", "toplist"), ("Latest", "date_added"), ("Random", "random"), ("Relevance", "relevance")]
 TOP_RANGES = [("last day", "1d"), ("last 3 days", "3d"), ("last week", "1w"), ("last month", "1M"),
               ("last 3 months", "3M"), ("last 6 months", "6M"), ("last year", "1y")]
@@ -134,14 +138,31 @@ class Wallpaper:
     file_type: str = "image/jpeg"
     file_size: int = 0
     category: str = ""
+    source: str = "wallhaven"   # which site it came from (photos.SOURCES)
+    author: str = ""            # photographer, for credit, when the site gives one
+    ping_url: str = ""          # address the site asks to be called when the image is downloaded
 
     @property
     def resolution(self):
         return "%d x %d" % self.size
 
     @property
+    def name(self):
+        """Name for a wallpaper made from it, e.g. wallhaven-abc123."""
+        return "%s-%s" % (self.source, self.id)
+
+    @property
+    def site(self):
+        from . import photos
+        return photos.source_name(self.source)
+
+    @property
+    def cache_key(self):
+        return self.id if self.source == "wallhaven" else self.name
+
+    @property
     def file_name(self):
-        return "wallhaven-%s%s" % (self.id, _EXTENSIONS.get(self.file_type, ".jpg"))
+        return "%s%s" % (self.name, _EXTENSIONS.get(self.file_type, ".jpg"))
 
 
 @dataclass
@@ -157,13 +178,18 @@ class Page:
         return self.current < self.last
 
 
-def _safe_url(url):
-    """True for an https URL on a Wallhaven host."""
+def url_on(url, hosts):
+    """True for an https URL on one of the hosts."""
     try:
         u = urllib.parse.urlsplit(url)
     except (ValueError, AttributeError):
         return False
-    return u.scheme == "https" and u.hostname in _ALLOWED_HOSTS
+    return u.scheme == "https" and u.hostname in hosts
+
+
+def _safe_url(url):
+    """True for an https URL on a Wallhaven host."""
+    return url_on(url, _ALLOWED_HOSTS)
 
 
 def parse_search(data):
@@ -247,21 +273,42 @@ def _prune(folder, keep):
         pass
 
 
+class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only to an https address on the client's own hosts."""
+
+    def __init__(self, hosts):
+        super().__init__()
+        self.hosts = hosts
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not url_on(newurl, self.hosts):
+            raise WallhavenError("Refusing to follow a redirect to %s." % (urllib.parse.urlsplit(newurl).hostname or newurl))
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class Client:
-    """Small blocking client; call it from worker threads."""
+    """Small blocking client; call it from worker threads.
+
+    Other photo sites (photos.py) reuse it: they set NAME, HOSTS and how the key is sent,
+    and implement find()."""
+
+    NAME = "Wallhaven"
+    HOSTS = _ALLOWED_HOSTS
+    KEY_HEADER = "X-API-Key"
+    KEY_FORMAT = "%s"
 
     def __init__(self, api_key="", opener=None, sleep=time.sleep):
         self.api_key = (api_key or "").strip()
-        self._open = opener or urllib.request.urlopen
+        self._open = opener or urllib.request.build_opener(_CheckedRedirects(self.HOSTS)).open
         self._sleep = sleep
         self._limiter = RateLimiter(sleep=sleep)
 
     def _request(self, url, api=False):
-        if not _safe_url(url):
-            raise WallhavenError("Refusing to fetch an address that is not on wallhaven.cc.")
+        if not url_on(url, self.HOSTS):
+            raise WallhavenError("Refusing to fetch an address that is not on %s." % self.HOSTS[0])
         headers = {"User-Agent": USER_AGENT}
         if api and self.api_key:
-            headers["X-API-Key"] = self.api_key
+            headers[self.KEY_HEADER] = self.KEY_FORMAT % self.api_key
         return urllib.request.Request(url, headers=headers)
 
     def _fetch(self, url, api=False):
@@ -274,30 +321,50 @@ class Client:
             except urllib.error.HTTPError as e:
                 if e.code == 429:
                     if attempt >= MAX_RETRIES:
-                        raise RateLimitError("Wallhaven is asking us to slow down. Wait a minute and try again.")
+                        raise RateLimitError(self._slow_down())
                     self._sleep(backoff_seconds(attempt, e.headers.get("Retry-After") if e.headers else None))
                     continue
                 if e.code == 401:
-                    raise WallhavenError("Wallhaven rejected the API key. Check it in the settings, or clear it.")
-                raise WallhavenError("Wallhaven answered with an error (HTTP %d)." % e.code)
+                    raise WallhavenError("%s rejected the API key. Check it in the settings, or clear it." % self.NAME)
+                if e.code == 403 and api:
+                    raise RateLimitError("%s refused the request. Its hourly limit may be used up, or the API key "
+                                         "is not allowed. Wait a while and try again." % self.NAME)
+                raise WallhavenError("%s answered with an error (HTTP %d)." % (self.NAME, e.code))
+            except WallhavenError:
+                raise
             except (urllib.error.URLError, TimeoutError, ConnectionError, OSError):
-                raise OfflineError("Cannot reach Wallhaven. Check your internet connection and try again.")
-        raise RateLimitError("Wallhaven is asking us to slow down. Wait a minute and try again.")
+                raise OfflineError("Cannot reach %s. Check your internet connection and try again." % self.NAME)
+        raise RateLimitError(self._slow_down())
+
+    def _slow_down(self):
+        return "%s is asking us to slow down. Wait a minute and try again." % self.NAME
+
+    def get_json(self, url, api=True):
+        """Fetch and decode a JSON answer from the site's API."""
+        with self._fetch(url, api=api) as r:
+            try:
+                return json.loads(r.read(8 * 1024 * 1024).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                raise WallhavenError("%s sent an answer this version does not understand." % self.NAME)
 
     def search(self, params):
-        url = API_SEARCH + "?" + urllib.parse.urlencode(params)
-        with self._fetch(url, api=True) as r:
-            try:
-                data = json.loads(r.read(8 * 1024 * 1024).decode("utf-8"))
-            except (ValueError, UnicodeDecodeError):
-                raise WallhavenError("Wallhaven sent an answer this version does not understand.")
-        return parse_search(data)
+        return parse_search(self.get_json(API_SEARCH + "?" + urllib.parse.urlencode(params)))
+
+    def find(self, query="", page=1, opts=None):
+        """One page of results for the Find tab. opts: sorting, top_range, categories, atleast, ratios, seed."""
+        o = opts or {}
+        return self.search(build_params(query, o.get("sorting", "toplist"), o.get("top_range", "1M"), page,
+                                        o.get("categories"), o.get("atleast"), o.get("ratios"), o.get("seed")))
+
+    def pinged(self, wallpaper):
+        """Tell the site an image was downloaded, when it asks for that (Unsplash does)."""
+        return None
 
     def thumbnail(self, wallpaper, kind="thumb"):
         """Path of the cached thumbnail (kind "thumb" or "preview"), fetching it if needed."""
         url = wallpaper.thumb_url if kind == "thumb" else wallpaper.preview_url
         folder = cache_dir("thumbs")
-        path = os.path.join(folder, "%s-%s.jpg" % (wallpaper.id, kind))
+        path = os.path.join(folder, "%s-%s.jpg" % (wallpaper.cache_key, kind))
         if os.path.isfile(path) and os.path.getsize(path) > 0:
             return path
         self._download(url, path, limit=8 * 1024 * 1024)
@@ -312,6 +379,10 @@ class Client:
             return path
         self._download(wallpaper.image_url, path, limit=200 * 1024 * 1024, progress=progress, total=wallpaper.file_size)
         _prune(folder, FULL_CACHE_LIMIT)
+        try:
+            self.pinged(wallpaper)
+        except WallhavenError:
+            pass                  # only a courtesy to the site; the image is already here
         return path
 
     def _download(self, url, path, limit, progress=None, total=0):

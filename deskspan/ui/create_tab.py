@@ -106,7 +106,7 @@ class CreateTab(QWidget):
         b = QPushButton("Open image...")
         b.clicked.connect(self.choose_span_image)
         row.addWidget(b)
-        self.image_label = QLabel("No image yet. Pick one on the Wallhaven tab, open your own, or drop a file here. "
+        self.image_label = QLabel("No image yet. Pick one on the Find images tab, open your own, or drop a file here. "
                                   "Bigger is better: the picture has to cover the whole desk.")
         self.image_label.setTextFormat(Qt.RichText)
         self.image_label.setOpenExternalLinks(True)
@@ -138,7 +138,7 @@ class CreateTab(QWidget):
         h.setContentsMargins(0, 0, 0, 0)
         left = QVBoxLayout()
         left.addWidget(QLabel("Choose an image for each monitor. Select a row, then <b>Choose image</b> "
-                              "(or click a Wallhaven result to use it for the selected monitor)."))
+                              "(or click a result on the Find images tab to use it for the selected monitor)."))
         self.each_table = QTableWidget(0, 4)
         self.each_table.setHorizontalHeaderLabels(["Monitor", "Image", "Fit", "Border"])
         self.each_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
@@ -547,10 +547,10 @@ class CreateTab(QWidget):
         if source is None:
             self.image_label.setText("%s   (%d x %d)" % (os.path.basename(path), image.width, image.height))
         else:
-            self.image_label.setText("Wallhaven <a href='%s'>%s</a>   (%d x %d)" % (
-                source.page_url, source.id, image.width, image.height))
+            self.image_label.setText("%s <a href='%s'>%s</a>   (%d x %d)" % (
+                source.site, source.page_url, source.id, image.width, image.height))
         if not self.editing:
-            self.set_name.setText(("wallhaven-%s" % source.id) if source else os.path.splitext(os.path.basename(path))[0])
+            self.set_name.setText(source.name if source else os.path.splitext(os.path.basename(path))[0])
         if keep_crop:
             self.crop_view.replace_image(pixmap, image.size)
         else:
@@ -590,7 +590,7 @@ class CreateTab(QWidget):
         self.same_path, self.same_url = path, url
         size = self._full_size(path)
         name = os.path.basename(path)
-        self.same_label.setText(("Wallhaven <a href='%s'>%s</a>" % (url, name) if url else name)
+        self.same_label.setText(("<a href='%s'>%s</a>" % (url, name) if url else name)
                                 + ("   (%d x %d)" % size if size else ""))
         if not self.editing:
             self.set_name.setText(os.path.splitext(name)[0])
@@ -670,9 +670,9 @@ class CreateTab(QWidget):
             self._fill_each_table()
             self._schedule_render()
 
-    # ================================================================ Wallhaven picks
+    # ================================================================ picks from the Find tab
     def pick_wallhaven(self, w, client):
-        """Use a Wallhaven result for whatever is being made now."""
+        """Use a Find-tab result (Wallhaven or another site) for whatever is being made now."""
         self._pick += 1
         gen = self._pick
         kind = self.kind_key()
@@ -682,8 +682,9 @@ class CreateTab(QWidget):
         if kind == "span":
             self.image, self.image_path, self.source, self.preview_base = None, "", w, None
             if not self.editing:
-                self.set_name.setText("wallhaven-%s" % w.id)
-            self.image_label.setText("Wallhaven <a href='%s'>%s</a>   (%s)   getting preview..." % (w.page_url, w.id, w.resolution))
+                self.set_name.setText(w.name)
+            self.image_label.setText("%s <a href='%s'>%s</a>   (%s)   getting preview..." % (
+                w.site, w.page_url, w.id, w.resolution))
             self.crop_view.clear_image()
 
             def preview_ready(path):
@@ -693,7 +694,7 @@ class CreateTab(QWidget):
                         self.crop_view.set_image(pm, w.size)
             self._start(gen, lambda: client.thumbnail(w, "preview"), preview_ready, lambda _m: None)
         else:
-            self.message.emit("Downloading Wallhaven %s..." % w.id)
+            self.message.emit("Downloading %s %s..." % (w.site, w.id))
 
         last = [0.0]
 
@@ -704,10 +705,10 @@ class CreateTab(QWidget):
             last[0] = now
             pct = (" %d%%" % (100 * done // total)) if total else " %.1f MB" % (done / 1e6)
             if kind == "span":
-                self.image_label.setText("Wallhaven <a href='%s'>%s</a>   (%s)   downloading full size...%s" % (
-                    w.page_url, w.id, w.resolution, pct))
+                self.image_label.setText("%s <a href='%s'>%s</a>   (%s)   downloading full size...%s" % (
+                    w.site, w.page_url, w.id, w.resolution, pct))
             else:
-                self.message.emit("Downloading Wallhaven %s...%s" % (w.id, pct))
+                self.message.emit("Downloading %s %s...%s" % (w.site, w.id, pct))
 
         def failed(message):
             if kind == "span":
@@ -721,10 +722,10 @@ class CreateTab(QWidget):
                     self.image_label.setText("<span style='color:#d9534f'>The downloaded file could not be opened.</span>")
             elif kind == "same":
                 self.set_same_image(path, w.page_url)
-                self.message.emit("Using Wallhaven %s on every monitor" % w.id)
+                self.message.emit("Using %s %s on every monitor" % (w.site, w.id))
             elif slot_key:
                 self.set_slot_image(slot_key, path, w.page_url)
-                self.message.emit("Using Wallhaven %s on %s" % (w.id, self.layout_.get(slot_key).label or slot_key))
+                self.message.emit("Using %s %s on %s" % (w.site, w.id, self.layout_.get(slot_key).label or slot_key))
 
         self._start(gen, lambda report: client.download(w, report), downloaded, failed, progress)
 

@@ -132,7 +132,14 @@ def test_status_and_defaults():
     mouse.write_status(True, "layout matches")
     st = mouse.read_status()
     assert st["active"] is True and st["reason"] == "layout matches" and st["pid"] == os.getpid()
-    assert mouse.DEFAULT_OPTIONS == {"enabled": False, "corner_mode": "nearest", "bypass_ctrl": True}
+    assert mouse.DEFAULT_OPTIONS == {"enabled": True, "corner_mode": "nearest", "bypass_ctrl": True}
+
+
+def test_mouse_fix_on_by_default_but_kept_off_when_turned_off():
+    assert mouse.normalise_options(None)["enabled"] is True            # new install: no "mouse" setting
+    assert mouse.normalise_options({})["enabled"] is True
+    assert mouse.normalise_options({"corner_mode": "block"})["enabled"] is True
+    assert mouse.normalise_options({"enabled": False})["enabled"] is False   # turned off: stays off
 
 
 def test_helper_command_from_source():

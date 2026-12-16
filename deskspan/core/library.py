@@ -14,12 +14,13 @@ import random
 import shutil
 from dataclasses import dataclass, field
 
-from . import cut, paths, wallpaper
+from . import cut, paths, refit, wallpaper
 
 SET_FILE = "set.json"
 PREVIEW_FILE = "preview.jpg"
 HISTORY_LIMIT = 50
 AUTO_TAG = "auto"
+FITTED_NOTE = "Fitted to this screen setup"
 
 
 @dataclass
@@ -210,7 +211,7 @@ def rename_set(old, new):
     # the files on the desktop moved with the folder: put the set back if it was showing
     if current_set() == target:
         try:
-            wallpaper.apply_files(info.wanted())
+            put_on_desktop(info)
         except wallpaper.WallpaperError:
             pass
     return target
@@ -305,12 +306,54 @@ def _remember(name, push=True):
         _write(info)
 
 
-def apply_set(name, push=True):
-    """Put a set on the desktop (all monitors in one go). Returns report lines."""
+def _live_rects():
+    try:
+        return wallpaper.live_rects()
+    except Exception:
+        return None
+
+
+def covers(info, rects):
+    """Would the set's own images reach every attached monitor (rects)?"""
+    pairs, unmatched = wallpaper.match_files([(None, tuple(r)) for r in rects], info.wanted())
+    return bool(pairs) and not unmatched
+
+
+def _fitted(info, layout=None):
+    """[(rect, file)] of the set fitted to the monitors attached now."""
+    if layout is None:
+        from . import manager
+        layout, _ = manager.current_layout()
+    try:
+        return refit.fitted_files(info, layout)
+    except (OSError, ValueError) as e:
+        raise wallpaper.WallpaperError("could not fit '%s' to these monitors: %s" % (info.name, e))
+
+
+def put_on_desktop(info, layout=None, rects=None):
+    """Show a set: its own images when they match the monitors attached now, otherwise a
+    copy fitted to these monitors (made once, then kept). Returns report lines; the last
+    one is FITTED_NOTE when the set was fitted."""
+    rects = _live_rects() if rects is None else rects
+    if not rects or covers(info, rects):
+        return wallpaper.apply_files(info.wanted())
+    if layout is not None and sorted(tuple(m.rect) for m in layout.monitors) != sorted(map(tuple, rects)):
+        layout = None            # a layout for other monitors than these: detect the real one
+    return wallpaper.apply_files(_fitted(info, layout)) + [FITTED_NOTE]
+
+
+def was_fitted(report):
+    return bool(report) and report[-1] == FITTED_NOTE
+
+
+def apply_set(name, push=True, layout=None):
+    """Put a set on the desktop (all monitors in one go). Returns report lines.
+
+    A set made for other monitors is fitted to the ones attached now (see refit.py)."""
     info = load_set(name)
     if info is None or not info.complete():
         raise wallpaper.WallpaperError("set '%s' is missing or incomplete" % name)
-    report = wallpaper.apply_files(info.wanted())
+    report = put_on_desktop(info, layout)
     _remember(name, push)
     return report
 
@@ -358,14 +401,15 @@ def shuffle_pick(names, current, bag, rng=random):
 
 
 def candidates(source="all", rects=None):
-    """Names of the sets a rotation may use, in name order."""
+    """Names of the sets a rotation may use, in name order.
+
+    Sets made for other monitors are included: they are fitted when applied. rects is
+    accepted for older callers and not used."""
     sets = filter_sets(list_sets(), source)
-    if rects is not None:
-        sets = [s for s in sets if s.fits(rects)] or sets   # prefer sets cut for these monitors
     return [s.name for s in sort_sets(sets, "name")]
 
 
-def rotate(source="all", order="sequence", rects=None, rng=random):
+def rotate(source="all", order="sequence", rects=None, rng=random, layout=None):
     """Apply the next set from a source. Returns (name, report)."""
     names = candidates(source, rects)
     if not names:
@@ -382,8 +426,8 @@ def rotate(source="all", order="sequence", rects=None, rng=random):
         else:
             current = next_name(names, current)
         try:
-            return current, apply_set(current)
-        except wallpaper.WallpaperError as e:  # set cut for another arrangement: try the next
+            return current, apply_set(current, layout=layout)
+        except wallpaper.WallpaperError as e:  # a set that cannot be shown: try the next
             last_error = e
             state = _state()
     raise last_error
@@ -402,6 +446,8 @@ def source_label(source):
         return "Bing image of the day"
     if source == "apod":
         return "NASA picture of the day"
+    if source == "wikimedia":
+        return "Wikimedia Commons picture of the day"
     if source.startswith("tag:"):
         return "Tag: " + source[4:]
     return source

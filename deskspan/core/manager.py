@@ -5,13 +5,13 @@ Rotation settings live in settings.json under "rotation":
 
   enabled    switch wallpapers on a timer while DeskSpan runs (in the tray)
   minutes    how often
-  source     all | favorites | untagged | tag:<name> | wallhaven | bing | apod
+  source     all | favorites | untagged | tag:<name> | wallhaven | bing | apod | wikimedia
   order      sequence | shuffle
   on_start   switch once when DeskSpan starts
   schedule   [{"at": "07:00", "source": "tag:day"}, {"at": "sunset", "source": "tag:night"}]
              when present, the rule whose time was passed most recently picks the source;
              "sunrise" and "sunset" need settings["location"] = {"lat": .., "lon": ..}
-  daily      {"mode": auto | span | same, "keep"}  how Bing / NASA daily images are used
+  daily      {"mode": auto | span | same, "keep"}  how Bing / NASA / Wikimedia daily images are used
   wallhaven  {"query", "sorting", "top_range", "categories", "limit", "match_shape", "keep"}
 """
 import datetime
@@ -19,7 +19,7 @@ import math
 import os
 import sys
 
-from . import cut, library, paths, wallpaper
+from . import cut, feeds, library, paths, wallpaper
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_VALUE = "DeskSpan"
@@ -178,17 +178,17 @@ def next_wallpaper(settings, layout=None, client=None, now=None, source=None):
         if layout is None:
             layout, _ = current_layout(settings)
         info = fetch_from_wallhaven(layout, rot["wallhaven"], settings, client)
-        report = library.apply_set(info.name)
+        report = library.apply_set(info.name, layout=layout)
         library.prune_auto(rot["wallhaven"].get("keep", 20))
         return info.name, report
-    if source in ("bing", "apod"):
+    if source in feeds.FEED_KEYS:
         if layout is None:
             layout, _ = current_layout(settings)
         info = fetch_daily(source, layout, rot["daily"], settings)
-        report = library.apply_set(info.name)
+        report = library.apply_set(info.name, layout=layout)
         library.prune_auto(rot["daily"].get("keep", 30), tag=DAILY_TAG)
         return info.name, report
-    return library.rotate(source, rot.get("order", "sequence"), live_rects())
+    return library.rotate(source, rot.get("order", "sequence"), layout=layout)
 
 
 # ---------------------------------------------------------------- Wallhaven feed
@@ -225,7 +225,7 @@ def fetch_from_wallhaven(layout, opts, settings, client=None):
     from . import compose
     tiles = compose.tiles_span(image, layout, cut.Crop())
     info = library.create_set("wallhaven-%s" % pick.id, tiles, layout, cut.Crop(), source=path,
-                              source_url=pick.page_url, source_size=image.size, kind="span",
+                              source_path=path, source_url=pick.page_url, source_size=image.size, kind="span",
                               recipe={"crop": {"zoom": 1.0, "fx": 0.5, "fy": 0.5}},
                               tags=[library.AUTO_TAG, "wallhaven"])
     state = paths.read_json(paths.state_path(), {}) or {}
@@ -234,14 +234,14 @@ def fetch_from_wallhaven(layout, opts, settings, client=None):
     return info
 
 
-# ---------------------------------------------------------------- daily feeds (Bing, NASA)
+# ---------------------------------------------------------------- daily feeds (Bing, NASA, Wikimedia)
 
 DAILY_TAG = "daily"
 
 
 def fetch_daily(feed, layout, opts, settings):
     """Today's picture from a daily feed as a library set (made once a day, then reused)."""
-    from . import compose, feeds, wallhaven
+    from . import compose, wallhaven
     day = feeds.today(feed, settings.get("nasa_api_key", ""))
     existing = library.load_set(day.set_name)
     if existing and existing.complete():

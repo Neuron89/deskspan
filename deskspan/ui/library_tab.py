@@ -4,7 +4,7 @@ import os
 from PySide6.QtCore import QSize, Qt, QThreadPool, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
+    QAbstractItemView, QApplication, QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMenu, QMessageBox, QProgressDialog, QPushButton, QVBoxLayout, QWidget,
 )
 
@@ -177,8 +177,8 @@ class LibraryTab(QWidget):
             if info.tags:
                 parts.append("tags: " + ", ".join(info.tags))
             rects = manager.live_rects()
-            if rects is not None and not info.fits(rects):
-                parts.append("<span style='color:#d9534f'>made for a different monitor arrangement</span>")
+            if rects and not library.covers(info, rects):
+                parts.append("<span style='color:#999'>made for other monitors; fitted to these when applied</span>")
             if not info.editable() and info.kind != "color":
                 parts.append("<span style='color:#999'>source image no longer available, cannot be edited</span>")
             self.details.setText(" &nbsp;|&nbsp; ".join(parts))
@@ -214,13 +214,28 @@ class LibraryTab(QWidget):
         names = self.selected()
         if len(names) != 1:
             return False
+        QApplication.setOverrideCursor(Qt.WaitCursor)     # fitting a set to other monitors takes a moment
         try:
-            report = library.apply_set(names[0])
+            report = library.apply_set(names[0], layout=self._layout())
         except Exception as e:
+            QApplication.restoreOverrideCursor()
             QMessageBox.warning(self, APP_NAME, "Could not apply '%s':\n%s" % (names[0], e))
             return False
-        self._done("Applied '%s' to %d monitor(s)" % (names[0], sum(1 for r in report if r.startswith("set "))))
+        QApplication.restoreOverrideCursor()
+        n = sum(1 for r in report if r.startswith("set "))
+        if library.was_fitted(report):
+            self._done("Applied '%s'. %s." % (names[0], library.FITTED_NOTE))
+        else:
+            self._done("Applied '%s' to %d monitor(s)" % (names[0], n))
         return True
+
+    def _layout(self):
+        """The layout of the monitors attached now, or None to detect it."""
+        try:
+            lay = self.get_layout()
+        except Exception:
+            return None
+        return lay.copy() if lay is not None and lay.monitors else None
 
     def previous(self):
         try:

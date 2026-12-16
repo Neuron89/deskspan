@@ -31,6 +31,7 @@ def applied(monkeypatch):
         calls.append(wanted)
         return ["set %s" % w[1] for w in wanted]
     monkeypatch.setattr(wallpaper, "apply_files", fake_apply)
+    monkeypatch.setattr(wallpaper, "live_rects", lambda: None)     # monitors unknown: apply the set's own files
     return calls
 
 
