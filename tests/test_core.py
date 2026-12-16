@@ -487,3 +487,16 @@ def test_set_records_source(ref):
                               source_url="https://wallhaven.cc/w/abc123", source_size=(6144, 3456))
     again = library.load_set(info.name)
     assert again.source_url == "https://wallhaven.cc/w/abc123" and again.source_size == (6144, 3456)
+
+
+def test_free_profile_name_and_saved_calibration_comes_back(ref, tmp_path, monkeypatch):
+    """A calibration saved under the automatic name is found again for the same monitors."""
+    monkeypatch.setenv("DESKSPAN_DATA_DIR", str(tmp_path / "data"))
+    assert L.free_profile_name() == "My desk"
+    L.save_profile(L.Layout.from_dict(ref.to_dict()), "My desk")
+    assert L.free_profile_name() == "My desk 2"
+    fresh = L.Layout.from_dict(ref.to_dict())
+    for m in fresh.monitors:
+        m.ppi, m.x_in, m.y_in = 96.0, 0.0, 0.0
+    assert L.carry_over(fresh, L.load_profile("My desk"))
+    assert [(m.ppi, m.x_in, m.y_in) for m in fresh.monitors] == [(m.ppi, m.x_in, m.y_in) for m in ref.monitors]

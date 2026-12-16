@@ -291,6 +291,16 @@ def save_profile(layout, name=None):
     return path
 
 
+def free_profile_name(base="My desk"):
+    """A profile name not in use yet: "My desk", then "My desk 2", ..."""
+    taken = {n.lower() for n in list_profiles()}
+    name, n = base, 1
+    while name.lower() in taken:
+        n += 1
+        name = "%s %d" % (base, n)
+    return name
+
+
 def load_layout_file(path):
     data = paths.read_json(path)
     if not isinstance(data, dict):

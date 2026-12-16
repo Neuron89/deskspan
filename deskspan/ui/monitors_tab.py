@@ -124,7 +124,7 @@ class MonitorsTab(QWidget):
         name = self.layout_.name
         guessed = [m.label for m in self.layout_.monitors if m.ppi_source == "default"]
         text = ("Profile: <b>%s</b>%s" % (name, " (changed, not saved)" if self.dirty else "")) if name \
-            else "Layout not saved yet. Calibrate, then <b>Save as...</b> so you only do this once."
+            else "Not calibrated yet. Calibration is saved by itself, so you only do it once."
         if guessed:
             text += "<br><span style='color:#d9534f'>No size information for: %s. Enter the diagonal.</span>" % ", ".join(guessed)
         self.profile_status.setText(text)
@@ -199,7 +199,7 @@ class MonitorsTab(QWidget):
         m.ppi, m.ppi_source = ppi, "user"
         m.x_in, m.y_in = cx - m.w_in / 2, cy - m.h_in / 2
         self.dirty = True
-        self._changed()
+        self.autosave("Monitor size")
 
     def _diagonal_edited(self, key, value):
         if not self._filling:
@@ -217,7 +217,7 @@ class MonitorsTab(QWidget):
         m.label = item.text().strip() or m.key
         self.dirty = True
         self.map.update()
-        self.layout_changed.emit()
+        self.autosave("Monitor name")
 
     # ---- calibration
     def calibrate(self):
@@ -235,8 +235,7 @@ class MonitorsTab(QWidget):
             result.scales = self.scales
             self.layout_ = result
             self.dirty = True
-            self._changed()
-            self.message.emit("Calibration kept. Save it as a profile to reuse it.")
+            self.autosave("Calibration")
         win = self.window()
         win.raise_()
         win.activateWindow()
@@ -251,6 +250,24 @@ class MonitorsTab(QWidget):
         self.profile_box.addItems(L.list_profiles())
         if self.layout_.name:
             self.profile_box.setCurrentText(self.layout_.name)
+
+    def autosave(self, what="Layout"):
+        """Keep a calibration or size change straight away, so a restart or an update cannot lose it.
+
+        It goes to the profile in use, or to a new one ("My desk") when there is none yet."""
+        name = self.layout_.name or L.free_profile_name()
+        try:
+            L.save_profile(self.layout_, name)
+        except (OSError, ValueError) as e:
+            self._changed()
+            self.message.emit("%s kept for now, but it could not be saved: %s" % (what, e))
+            return
+        self.settings["last_profile"] = name
+        paths.save_settings(self.settings)
+        self.dirty = False
+        self.refresh_profiles()
+        self._changed()
+        self.message.emit("%s saved to profile '%s'" % (what, name))
 
     def save_profile(self):
         name, ok = QInputDialog.getText(self, "Save profile", "Profile name:", text=self.layout_.name or "My desk")
