@@ -201,6 +201,9 @@ def test_wikimedia_daily(monkeypatch):
     d = feeds.parse_wikimedia(body, day)
     assert d.set_name == "wikimedia-2026-12-16" and d.title == "A lake at dawn"
     assert d.image_url.startswith("https://upload.wikimedia.org/")
+    # the live feed adds tracking parameters to the file address (seen 2026-12-16)
+    tracked = body.replace(b"Lake.jpg\"}", b"Lake.jpg?utm_source=commons.wikimedia.org&utm_content=original\"}")
+    assert feeds.parse_wikimedia(tracked, day).image_url == "https://upload.wikimedia.org/wikipedia/commons/a/ab/Lake.jpg"
     with pytest.raises(feeds.FeedError):
         feeds.parse_wikimedia(b'{"image":{"image":{"source":"https://evil.example/x.jpg"}}}', day)
     with pytest.raises(feeds.FeedError):

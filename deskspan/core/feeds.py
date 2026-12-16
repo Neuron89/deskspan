@@ -102,10 +102,11 @@ def parse_wikimedia(data, day):
         src = img["image"]["source"]
     except (ValueError, KeyError, TypeError):
         raise FeedError("Wikimedia has no picture of the day for %s yet." % day.isoformat())
-    host = urllib.parse.urlsplit(str(src)).hostname or ""
-    if not str(src).startswith("https://") or host != "upload.wikimedia.org" or \
-            not str(src).lower().endswith((".jpg", ".jpeg", ".png")):
+    parts = urllib.parse.urlsplit(str(src))
+    if parts.scheme != "https" or parts.hostname != "upload.wikimedia.org" or \
+            not parts.path.lower().endswith((".jpg", ".jpeg", ".png")):
         raise FeedError("Today's Wikimedia picture is not a photo DeskSpan can use.")
+    src = urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))   # drop tracking parameters
     page = str(img.get("file_page") or "")
     if not page.startswith("https://commons.wikimedia.org/"):
         page = "https://commons.wikimedia.org/wiki/Commons:Picture_of_the_day"
