@@ -177,8 +177,11 @@ def install(new_file, exe=None):
         os.replace(old, exe)                      # put things back
         raise UpdateError("Could not put the new DeskSpan in place: %s" % e)
     flags = 0x00000008 | 0x00000200               # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    # Without this, the new exe inherits PyInstaller's variables from this process and runs from
+    # this copy's temporary folder, which is deleted as this copy exits ("No module named ...").
+    env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
     subprocess.Popen([exe, "--after-update", str(os.getpid())], close_fds=True, creationflags=flags,
-                     cwd=os.path.dirname(exe))
+                     cwd=os.path.dirname(exe), env=env)
 
 
 def wait_for_exit(pid, timeout=30):

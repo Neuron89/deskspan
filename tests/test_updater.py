@@ -82,11 +82,13 @@ def test_install_swaps_and_cleans(tmp_path, monkeypatch):
     new.write_bytes(b"new")
     started = []
     monkeypatch.setattr(updater, "can_self_install", lambda: True)
-    monkeypatch.setattr(updater.subprocess, "Popen", lambda args, **kw: started.append(args))
+    monkeypatch.setattr(updater.subprocess, "Popen", lambda args, **kw: started.append((args, kw)))
     updater.install(str(new), exe=str(exe))
     assert exe.read_bytes() == b"new"
     assert (tmp_path / "app" / "DeskSpan.exe.old").read_bytes() == b"old"
-    assert started and started[0][0] == str(exe) and started[0][1] == "--after-update"
+    args, kw = started[0]
+    assert args[0] == str(exe) and args[1] == "--after-update"
+    assert kw["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"     # else the new exe reuses our temp folder
     updater.clean_after_update(exe=str(exe))
     assert not (tmp_path / "app" / "DeskSpan.exe.old").exists()
     assert exe.exists()
