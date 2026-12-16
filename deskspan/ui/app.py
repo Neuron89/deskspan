@@ -6,14 +6,16 @@ A second launch just brings the running one to the front.
 """
 import datetime
 import sys
+import time
 
 from PySide6.QtCore import Qt, QThreadPool, QTimer, QUrl
 from PySide6.QtGui import QAction, QDesktopServices, QGuiApplication
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QMessageBox, QSystemTrayIcon, QTabWidget
+from PySide6.QtWidgets import (QApplication, QMainWindow, QMenu, QMessageBox, QProgressDialog, QPushButton,
+                               QSystemTrayIcon, QTabWidget)
 
 from .. import APP_NAME, __version__
-from ..core import library, manager, mouse, paths, rotation, wallhaven
+from ..core import library, manager, mouse, paths, rotation, updater, wallhaven
 from .browse import BrowseTab
 from .common import app_icon, start_job
 from .create_tab import CreateTab
@@ -24,6 +26,7 @@ from .rotation_tab import RotationTab
 
 SERVER_NAME = "DeskSpan-single-instance"
 CHECK_SECONDS = 20
+UPDATE_FIRST_CHECK_SECONDS = 15
 
 
 class MainWindow(QMainWindow):
@@ -66,6 +69,7 @@ class MainWindow(QMainWindow):
         self.mouse.changed.connect(self._mouse_changed)
 
         self._build_tray()
+        self._build_update_button()
         self.monitors.detect(initial=True)
         self.library.refresh()
 
@@ -82,6 +86,14 @@ class MainWindow(QMainWindow):
         self._rotation_settings_changed(first=True)
         self._mouse_changed()
         manager.refresh_startup()
+
+        # look for a new release shortly after start, then once a day (check() skips if checked recently)
+        self._update_busy = False
+        self._available = None
+        self.update_timer = QTimer(self, interval=3600 * 1000, timeout=lambda: self.check_for_updates(manual=False))
+        if self.settings.get("check_updates", True):
+            QTimer.singleShot(UPDATE_FIRST_CHECK_SECONDS * 1000, lambda: self.check_for_updates(manual=False))
+            self.update_timer.start()
 
         if not self.monitors.layout_.name:
             self.tabs.setCurrentWidget(self.monitors)
@@ -256,6 +268,115 @@ class MainWindow(QMainWindow):
             mouse.stop_helper()
         self._update_tray()
 
+    # ================================================================ updates
+    def _build_update_button(self):
+        self.update_btn = QPushButton("Check for updates")
+        self.update_btn.setFlat(True)
+        self.update_btn.setCursor(Qt.PointingHandCursor)
+        self.update_btn.setToolTip("You have %s %s. Look for a newer version on GitHub." % (APP_NAME, __version__))
+        self.update_btn.clicked.connect(lambda: self.check_for_updates(manual=True))
+        self.statusBar().addPermanentWidget(self.update_btn)
+
+    def _set_update_label(self):
+        if self._available:
+            text = "Update to %s" % self._available.version
+            self.update_btn.setStyleSheet("color: #ffaa3c; font-weight: bold;")
+        else:
+            text = "Check for updates"
+            self.update_btn.setStyleSheet("")
+        self.update_btn.setText(text)
+        self.update_action.setText(text)
+
+    def check_for_updates(self, manual=True):
+        """Ask GitHub for a newer release. manual: the user asked, so always answer them."""
+        if self._update_busy:
+            return
+        if self._available and manual:
+            self._offer_update(self._available)
+            return
+        if not manual and time.time() - float(self.settings.get("update_checked_at") or 0) < updater.CHECK_EVERY_HOURS * 3600:
+            return
+        self._update_busy = True
+        if manual:
+            self.update_btn.setText("Checking...")
+
+        def work(_progress):
+            return updater.latest_release()
+
+        def done(latest):
+            self._update_busy = False
+            self.settings["update_checked_at"] = time.time()
+            paths.save_settings(self.settings)
+            rel = latest if updater.is_newer(latest.version) else None
+            self._available = rel
+            self._set_update_label()
+            if rel is None:
+                if manual:
+                    QMessageBox.information(self, APP_NAME, "You have the latest version (%s)." % __version__)
+                return
+            if manual:
+                self._offer_update(rel)
+            else:
+                self.statusBar().showMessage("%s %s is available - click 'Update to %s'." % (APP_NAME, rel.version, rel.version), 20000)
+                self.tray.showMessage(APP_NAME, "Version %s is available. Open DeskSpan and click 'Update to %s'."
+                                      % (rel.version, rel.version))
+
+        def failed(message):
+            self._update_busy = False
+            self._set_update_label()
+            if manual:
+                QMessageBox.warning(self, APP_NAME, "Could not check for updates:\n%s" % message)
+        start_job(QThreadPool.globalInstance(), work, done, failed)
+
+    def _offer_update(self, rel):
+        self.show_window()
+        notes = rel.notes.strip()
+        if len(notes) > 1200:
+            notes = notes[:1200].rsplit("\n", 1)[0] + "\n..."
+        if not updater.can_self_install():
+            if QMessageBox.question(self, APP_NAME, "%s %s is available (you have %s).\n\n%s\n\nOpen the download page?"
+                                    % (APP_NAME, rel.version, __version__, notes)) == QMessageBox.Yes:
+                QDesktopServices.openUrl(QUrl(rel.page_url))
+            return
+        if QMessageBox.question(self, APP_NAME, "%s %s is available (you have %s).\n\n%s\n\n"
+                                "Download and install it now? DeskSpan will restart."
+                                % (APP_NAME, rel.version, __version__, notes)) != QMessageBox.Yes:
+            return
+        self._update_busy = True
+        dlg = QProgressDialog(self)
+        dlg.setLabelText("Downloading %s %s..." % (APP_NAME, rel.version))
+        dlg.setCancelButton(None)
+        dlg.setRange(0, 100)
+        dlg.setWindowTitle(APP_NAME)
+        dlg.setWindowModality(Qt.WindowModal)
+        dlg.setMinimumDuration(0)
+        dlg.setValue(0)
+
+        def progress(done_bytes, total):
+            if total:
+                dlg.setValue(int(done_bytes * 100 / total))
+
+        def work(report):
+            return updater.download(rel, progress=report)
+
+        def done(path):
+            dlg.setLabelText("Installing...")
+            try:
+                updater.install(path)
+            except updater.UpdateError as e:
+                dlg.close()
+                self._update_busy = False
+                QMessageBox.warning(self, APP_NAME, "Could not install the update:\n%s" % e)
+                return
+            dlg.close()
+            self.quit()
+
+        def failed(message):
+            dlg.close()
+            self._update_busy = False
+            QMessageBox.warning(self, APP_NAME, "Could not download the update:\n%s" % message)
+        start_job(QThreadPool.globalInstance(), work, done, failed, progress)
+
     # ================================================================ tray
     def _build_tray(self):
         self.tray = QSystemTrayIcon(app_icon(), self)
@@ -275,6 +396,7 @@ class MainWindow(QMainWindow):
         self.mouse_action.toggled.connect(self._tray_mouse)
         menu.addAction(self.mouse_action)
         menu.addSeparator()
+        self.update_action = menu.addAction("Check for updates", lambda: self.check_for_updates(manual=True))
         menu.addAction("Quit %s" % APP_NAME, self.quit)
         self.tray_menu = menu
         self.tray.setContextMenu(menu)
@@ -346,6 +468,7 @@ class MainWindow(QMainWindow):
     def _shutdown(self):
         self.monitors.cancel_calibration()
         self.check_timer.stop()
+        self.update_timer.stop()
         self.create.shutdown()
         self.browse.shutdown()
         self.pool.waitForDone(5000)
@@ -370,6 +493,13 @@ def _already_running():
 
 def run(argv=None):
     argv = list(argv or [])
+    if "--after-update" in argv:                 # started by the previous version: let it finish quitting
+        i = argv.index("--after-update")
+        pid = argv[i + 1] if i + 1 < len(argv) else None
+        del argv[i:i + 2]
+        updater.wait_for_exit(pid)
+        if updater.can_self_install():
+            updater.clean_after_update()
     start_hidden = "--tray" in argv
     app = QApplication.instance() or QApplication([sys.argv[0]] + argv)
     app.setApplicationName(APP_NAME)

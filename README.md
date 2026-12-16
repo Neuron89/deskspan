@@ -49,6 +49,21 @@ DeskSpan runs in the notification area (Windows) or the menu bar (Mac). Closing 
 window keeps it running there, so rotation and the mouse fix keep working. To stop
 it, right-click the icon and choose **Quit**.
 
+### Updates
+
+From version 0.3, DeskSpan updates itself. It checks GitHub for a new release shortly
+after it starts and once a day after that. When one is out, a notification appears and
+the **Check for updates** button at the bottom right of the window changes to
+**Update to x.y.z**. You can also click **Check for updates**, in the window or the tray
+menu, at any time.
+
+On Windows, DeskSpan downloads the new exe, checks it against the SHA-256 that GitHub
+publishes for it, puts it in place of the old one and restarts. Your wallpapers and
+settings are kept. On a Mac, it opens the download page for you. Only the version check
+and the download are sent to GitHub; nothing about you or your PC is.
+
+Versions 0.2.1 and earlier can't update themselves: download 0.3 or later once by hand.
+
 ## Quick start
 
 ### 1. Measure your desk once
@@ -215,6 +230,7 @@ On a Mac the program is `/Applications/DeskSpan.app/Contents/MacOS/DeskSpan`.
 profiles/        saved monitor layouts
 sets/            wallpapers (one image per monitor, a preview, and how it was made)
 cache/           Wallhaven thumbnails and recent downloads
+update/          a new version while it downloads (removed after the update)
 settings.json    preferences, rotation settings, optional Wallhaven API key
 ```
 
