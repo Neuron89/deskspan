@@ -1,4 +1,4 @@
 """DeskSpan: span wallpapers across mismatched monitors at true physical scale, manage them, and fix the mouse between screens."""
 
 APP_NAME = "DeskSpan"
-__version__ = "0.5.1"
+__version__ = "0.8.0"

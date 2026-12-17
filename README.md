@@ -140,6 +140,28 @@ Unsplash and Pexels join the all-sources search once they have a key: click
 [Pexels](https://www.pexels.com/api/). Both are free. With no search words, All
 sources shows Wallhaven's current top wallpapers and the museums' collections.
 
+### Desktop (Windows)
+
+The **Desktop** tab looks after the rest of the desktop:
+
+- **Taskbar per monitor.** Each monitor's taskbar can be always there, hidden until
+  the mouse goes to its edge, or never shown: for example the main screen's always
+  there and the others out of the way. Windows has no setting for this, so DeskSpan
+  does it while it is running and puts every taskbar back when you quit. Windows
+  still keeps the strip free where a taskbar is hidden, so maximised windows stop
+  short of it. Windows' own auto-hide frees the strip, but hides every taskbar.
+- **Desktop icons.** Show or hide them, and **Remember where the icons are** so
+  **Put the icons back** can undo the shuffle Windows does when monitors change. It
+  can also put them back by itself after monitors are plugged in or rearranged.
+  Positions are kept per monitor arrangement.
+- **Light and dark.** Switch apps and the taskbar between light and dark, turn
+  transparency on or off, or let DeskSpan go dark by itself between two times.
+- **Screen saver.** After a time without input, DeskSpan shows your library as a
+  slideshow in which each monitor shows its own part of the picture, so it lines up
+  across the screens exactly as the wallpaper does. Any key, click or mouse movement
+  ends it. It waits while a full-screen game, video or presentation is on. It runs
+  inside DeskSpan (nothing is installed in Windows) and does not lock the PC.
+
 ### 4. Organise the library
 
 ![Library](docs/screenshots/library.png)

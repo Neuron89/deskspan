@@ -22,6 +22,9 @@ from .create_tab import CreateTab
 from .library_tab import LibraryTab
 from .monitors_tab import MonitorsTab
 from .mouse_tab import MouseTab
+from .desktop_tab import DesktopTab
+from .welcome import WelcomeDialog
+from . import style
 from .rotation_tab import RotationTab
 
 SERVER_NAME = "DeskSpan-single-instance"
@@ -50,15 +53,17 @@ class MainWindow(QMainWindow):
         self.browse = BrowseTab(lambda: self.monitors.layout_, self.settings)
         self.rotation = RotationTab(self.settings)
         self.mouse = MouseTab(self.settings)
+        self.desktop = DesktopTab(lambda: getattr(self.monitors, "layout_", None), self.settings)
 
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
         for widget, text in ((self.library, "Library"), (self.create, "Create"), (self.browse, "Find images"),
-                             (self.rotation, "Rotation"), (self.monitors, "Monitors"), (self.mouse, "Mouse")):
+                             (self.rotation, "Rotation"), (self.monitors, "Monitors"), (self.mouse, "Mouse"),
+                             (self.desktop, "Desktop")):
             self.tabs.addTab(widget, text)
         self.tabs.currentChanged.connect(self._tab_changed)
 
-        for tab in (self.monitors, self.create, self.library):
+        for tab in (self.monitors, self.create, self.library, self.desktop):
             tab.message.connect(lambda text: self.statusBar().showMessage(text, 8000))
         self.monitors.layout_changed.connect(self._layout_changed)
         self.browse.picked.connect(self._wallhaven_picked)
@@ -99,8 +104,11 @@ class MainWindow(QMainWindow):
             self.tabs.setCurrentWidget(self.monitors)
         elif not library.list_sets():
             self.tabs.setCurrentWidget(self.create)
+        self.welcome = None
         if not start_hidden:
             self.show()
+            if not self.settings.get("welcome_done"):
+                QTimer.singleShot(400, self.show_guide)
 
     # ================================================================ tabs and layout
     def _tab_changed(self, _i):
@@ -109,6 +117,8 @@ class MainWindow(QMainWindow):
             self.library.refresh()
         elif w is self.browse:
             self.browse.first_show()
+        elif w is self.desktop:
+            self.desktop.refresh()
         elif w is self.rotation:
             self.rotation.refresh_sources()
             self._update_rotation_status()
@@ -118,10 +128,12 @@ class MainWindow(QMainWindow):
         self.create.set_layout(lay)
         self.browse.layout_changed()
         self.mouse.set_layout(lay, self.monitors.calibrated())
+        self.desktop.layout_changed()
         self._write_mouse_config()
 
     def _screens_changed(self):
         self.monitors.detect(initial=False)
+        self.desktop.screens_changed()
         for s in QGuiApplication.instance().screens():
             try:
                 s.geometryChanged.disconnect()
@@ -270,7 +282,55 @@ class MainWindow(QMainWindow):
         self._update_tray()
 
     # ================================================================ updates
+    # ================================================================ the guide
+    def show_guide(self):
+        """The first-open guide: calibration, then what each tab does. Also behind the Guide button."""
+        if self.welcome is None:
+            self.welcome = WelcomeDialog(
+                lambda: (len(self.monitors.layout_.monitors), self.monitors.layout_.name), self)
+            self.welcome.calibrate_requested.connect(self._guide_calibrate)
+            self.welcome.show_tab.connect(self._guide_show_tab)
+            self.welcome.finished_guide.connect(self._guide_done)
+        self.show_window()
+        self.welcome.go(0)
+        self.welcome.show()
+        self.welcome.raise_()
+        self.welcome.activateWindow()
+
+    def _guide_calibrate(self):
+        self.tabs.setCurrentWidget(self.monitors)
+        self.welcome.hide()                       # the calibration grid needs every screen
+        self.monitors.calibrate()
+        if self.monitors.session:
+            self.monitors.session.finished.connect(self._guide_after_calibration)
+        else:
+            self._guide_after_calibration()
+
+    def _guide_after_calibration(self, *_a):
+        def back():
+            self.welcome.refresh()
+            self.welcome.show()
+            self.welcome.raise_()
+            self.welcome.activateWindow()
+        QTimer.singleShot(200, back)              # after the Monitors tab has stored the result
+
+    def _guide_show_tab(self, name):
+        for i in range(self.tabs.count()):
+            if self.tabs.tabText(i) == name:
+                self.tabs.setCurrentIndex(i)
+
+    def _guide_done(self):
+        if not self.settings.get("welcome_done"):
+            self.settings["welcome_done"] = True
+            paths.save_settings(self.settings)
+
     def _build_update_button(self):
+        self.guide_btn = QPushButton("Guide")
+        self.guide_btn.setFlat(True)
+        self.guide_btn.setCursor(Qt.PointingHandCursor)
+        self.guide_btn.setToolTip("How to calibrate your screens, and what each tab does")
+        self.guide_btn.clicked.connect(self.show_guide)
+        self.statusBar().addPermanentWidget(self.guide_btn)
         self.update_btn = QPushButton("Check for updates")
         self.update_btn.setFlat(True)
         self.update_btn.setCursor(Qt.PointingHandCursor)
@@ -472,6 +532,7 @@ class MainWindow(QMainWindow):
         self.update_timer.stop()
         self.create.shutdown()
         self.browse.shutdown()
+        self.desktop.shutdown()
         self.pool.waitForDone(5000)
         if mouse.supported():
             mouse.stop_helper()
@@ -504,7 +565,7 @@ def run(argv=None):
     start_hidden = "--tray" in argv
     app = QApplication.instance() or QApplication([sys.argv[0]] + argv)
     app.setApplicationName(APP_NAME)
-    app.setStyle("Fusion")
+    style.apply(app)
     app.setQuitOnLastWindowClosed(False)
     if _already_running():
         return 0
